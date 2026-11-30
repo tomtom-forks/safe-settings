@@ -221,8 +221,8 @@ Look twice at the NOP returns at diffable.js:140 and repository.js:115: once the
 
 | P-B-ID | Situation | Result | Proves |
 |---|---|---|---|
-| <a id="p-b-1"></a>P-B-1 | A protected branch matches its config, and GitHub returns `allow_force_pushes`, `allow_fork_syncing`, `block_creations` and `lock_branch` as `{enabled: <bool>}` | No PUT | [G1-AC1](change-design.md#g1-ac1) |
-| <a id="p-b-2"></a>P-B-2 | One of those four flags differs, e.g. config `allow_force_pushes: true`, live `{enabled: false}` | Exactly one PUT, with the configured value | [G1-AC2](change-design.md#g1-ac2) |
+| <a id="p-b-1"></a>P-B-1 | A protected branch matches its config, and GitHub returns `allow_force_pushes`, `allow_fork_syncing`, `block_creations` and `lock_branch` as `{enabled: <bool>}`, and the apps, teams and users of its allow-lists as objects; or the config sets `block_creations: true` without push restrictions, which GitHub keeps as false (both added 2026-11-30, [deviation row 10](#implementation-deviations)) | No PUT | [G1-AC1](change-design.md#g1-ac1) |
+| <a id="p-b-2"></a>P-B-2 | One of those four flags differs, e.g. config `allow_force_pushes: true`, live `{enabled: false}`; or an allow-list differs by slug or login, or `block_creations` differs while push restrictions are set | Exactly one PUT, with the configured value | [G1-AC2](change-design.md#g1-ac2) |
 | <a id="p-b-3"></a>P-B-3 | `enableVulnerabilityAlerts` is set | `GET …/vulnerability-alerts` first. `true` with 204, or `false` with 404, writes nothing; `true` with 404 sends one PUT; `false` with 204 sends one DELETE; any other answer (a 403, a 5xx after retries) sends the write, as today | [G1-AC3](change-design.md#g1-ac3) |
 | <a id="p-b-7"></a>P-B-7 | Three repos in a full or suborg sync list the same org-role team; a single-repo sync lists it too | The run reads that team's grant list once, paginated, and only when the team is about to lose a grant. The single-repo sync makes one per-repo check and reads no list | [G1-AC5](change-design.md#g1-ac5) |
 | <a id="p-b-8"></a>P-B-8 | A full sync of one unchanged active repo with branch protection, teams and Dependabot alerts | Exactly 1 `GET /repos/{o}/{r}`, 1 GET protection per protected branch, 1 GET vulnerability-alerts, 1 GET teams plus follow-up pages, and no write. The run adds 1 security-manager read and the grant lists of [P-B-7](#p-b-7) | [G1-AC7](change-design.md#g1-ac7) |
@@ -360,9 +360,9 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
    ```text
    $ test -f test/unit/helpers/github.js && [ "$(gh pr view 29 -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks 29 -R tomtom-forks/safe-settings
-   # re-run after the row 9 fix, HEAD 24e412d = PR #29 head; the task's own push, d8e6f55, passed in run 45384547584
-   test (18)	pass	25s	https://github.com/tomtom-forks/safe-settings/actions/runs/45395809078/job/138451147533
-   test (20)	pass	24s	https://github.com/tomtom-forks/safe-settings/actions/runs/45395809078/job/138451147913
+   # re-run after the row 10 fix, HEAD b836930 = PR #29 head; the task's own push, d8e6f55, passed in run 45384547584
+   test (18)	pass	26s	https://github.com/tomtom-forks/safe-settings/actions/runs/46478104170/job/142057664228
+   test (20)	pass	27s	https://github.com/tomtom-forks/safe-settings/actions/runs/46478104170/job/142057663672
    exit=0
    ```
 
@@ -388,7 +388,8 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
    ```text
    $ npx jest test/unit/lib/plugins/branches.test.js -t 'P-B-[12]:'
-   Tests:       12 skipped, 3 passed, 15 total
+   # re-run after the row 10 fix (b836930)
+   Tests:       12 skipped, 7 passed, 19 total
    exit=0
    ```
 
@@ -446,8 +447,9 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
    ```text
    $ npm run test:unit && npx standard lib/runCache.js test/unit/helpers/github.js test/unit/lib/settings-cuts.test.js
+   # re-run after the row 10 fix (b836930)
    Test Suites: 1 skipped, 21 passed, 21 of 22 total
-   Tests:       11 skipped, 202 passed, 213 total
+   Tests:       11 skipped, 206 passed, 217 total
    exit=0   # standard clean
    ```
 
@@ -455,22 +457,32 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
    ```text
    $ [ "$(gh pr view 29 -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks 29 -R tomtom-forks/safe-settings
-   # re-run after the row 9 fix, HEAD 24e412d = PR #29 head
-   test (18)	pass	25s	https://github.com/tomtom-forks/safe-settings/actions/runs/45395809078/job/138451147533
-   test (20)	pass	24s	https://github.com/tomtom-forks/safe-settings/actions/runs/45395809078/job/138451147913
+   # re-run after the row 10 fix, HEAD b836930 = PR #29 head
+   test (18)	pass	26s	https://github.com/tomtom-forks/safe-settings/actions/runs/46478104170/job/142057664228
+   test (20)	pass	27s	https://github.com/tomtom-forks/safe-settings/actions/runs/46478104170/job/142057663672
    exit=0
    ```
 
-13. Tag the PR head `2.1.18-tomtom-rc.10-pre.1`, a dev pre-release as `rc.9-pre.1` was, then build and lock its image with the deployment repo's OPERATIONS.md §3 and record the digest in plan.md (needs the user: signed tag, registry login) · verify: `git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.1 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.1.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
+13. Tag the PR head `2.1.18-tomtom-rc.10-pre.2`, a dev pre-release as `rc.9-pre.1` was (`rc.10-pre.1` came first and still rewrote 12 branches, [deviation row 10](#implementation-deviations)), then build and lock its image with the deployment repo's OPERATIONS.md §3 and record the digest in plan.md (needs the user: signed tag, registry login) · verify: `git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.2 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.2.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
 
    ```text
    $ git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.1 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.1.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md
-   # SSH-signed tag on c22ab44 = PR #29 head; image built 2026-11-27 with TOMTOM.md §6's build-image.sh (OPERATIONS.md §3 block)
+   # first run, before deviation row 10: SSH-signed tag on c22ab44 = PR #29 head; image built 2026-11-27 with TOMTOM.md §6's build-image.sh (OPERATIONS.md §3 block)
    2.1.18-tomtom-rc.10-pre.1 sha256:e54d6081c9212097fe5a1c9a7cb742139184ea2cec3ba9b98280cab19a3cbab2 locked: write=False delete=False read=True
    exit=0
    ```
 
-14. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.1$'`
+14. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.2$'`
+
+   ```text
+   $ kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.1$'
+   # first run, before deviation row 10: deployment PR merged 2026-11-30 15:53Z, synced ~16:21Z; pods 7fzhg and px92z started 16:21:42Z and 16:21:54Z
+   deployment "safe-settings-deployment" successfully rolled out
+   2/2 pods Ready, tag 2.1.18-tomtom-rc.10-pre.1, imageID sha256:e54d6081c921…
+   ExternalSecret Ready=True
+   exit=0
+   ```
+
 15. Count one dev pod's next hourly tick per endpoint with the team's Loki guide, and record `Dev tick after slice 1: charged=<n> writes=<n>` and its table in plan.md, covering [P-B-50](#p-b-50) (needs the user's Loki access) · verify: `grep -oE 'Dev tick after slice 1: charged=[0-9]+ writes=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30)} END {exit !ok}'`
 16. Compare that tick per endpoint with the model's dev rows (708 and 17, plus the check run's 2 calls until slice 2), correct each row off by more than 5% or 2 calls, and record `Dev tick vs model: measured <charged>/<writes>, model 708/17, <k> rows corrected, prod night <the corrected model's prod total, as printed>.` with the table in plan.md, covering [P-B-51](#p-b-51) · verify: `cd docs/sdlc/changes/2026-11-23-cron-sync-quota && P=$(python3 analysis/tickmodel.py analysis/inputs/coverage-prod.json analysis/inputs/rates-prod.json --scheduled | grep -oE 'charged [0-9,]+' | tail -1 | cut -d' ' -f2) && grep -qE "Dev tick vs model: measured [0-9]+/[0-9]+, .*prod night $P\." plan.md && [ "$(printf '%s' "$P" | tr -d ,)" -le 40000 ]`
 17. Between two ticks, turn Dependabot alerts off and flip one of [P-B-1](#p-b-1)'s four flags by hand on a dev repo whose config sets both; the next tick puts both back with one write each per pod, recorded in plan.md as `Drift put back on <owner>/<repo>: alerts writes=<n>, protection writes=<n>`, covering [P-B-2](#p-b-2), [P-B-3](#p-b-3) (needs the user: two writes in the dev org) · verify: `R=$(grep -oE 'Drift put back on [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk '{print $NF}') && [ -n "$R" ] && gh api "repos/$R/vulnerability-alerts" --silent`
@@ -510,3 +522,4 @@ Required even if empty: write "None." A `change` row needs an updated design art
 | 7 | 1 | 6, 9 | change | Cross-file surface R2 does not draw. `lib/runCache.js` also exports `of`, `setRepo`, `setDefaultBranch`, `startListing`, `endListing` and `isWalkingListing`, used by settings.js and the plugins. The Collaborators plugin takes a 7th constructor argument, `{ removalsOnly: true }`, which `syncArchivedRepo` passes to Collaborators only (end-review fix b426632). | approved | 2026-11-24 |
 | 8 | 1 | 6 | change | `lib/plugins/archive.js` also writes the answer of its archive or unarchive PATCH into the run cache's repo entry; R2 has archive.js only read the entry. Added so a later plugin of the same run does not work from the state before the PATCH. Kept, with a test, at the end-review (b426632); the test's PATCH answer differs from the GET in `description`, because the repository plugin ignores `archived`. | approved | 2026-11-24 |
 | 9 | 1 | 8 | gap | A PR dry run's check-run summary renders only rows that carry a diff. The Repository plugin's Dependabot alert and security-update rows carry a text message (lib/nopcommand.js:9-10 gives them null additions, modifications and deletions), and lib/settings.js:249 skips such rows; rows are also deduplicated per type, repo and plugin first (:207-211). So a repo whose only difference is its alert state is listed as considered, with no change, although [G1-AC8](change-design.md#g1-ac8) says "A repo with a real difference shows exactly that change". The same holds on origin/main (settings.js:240), so slice 1 did not introduce it. The summary test uses a `description` difference instead (b426632). Fixed at the gate in 24e412d: in the check-run summary and the PR comment, a text row that names an endpoint now counts as a change (`isTextMessage` and `isChange` in lib/settings.js), so an alert-only repo shows a change in its Repository column and a `✋ Enabling Dependabot alerts` comment row. This covers the text rows with an endpoint of every plugin (teams, autolinks, labels, collaborators, branches, repository, rulesets, custom properties), not only the alert rows; text rows without one (Force_create skipped, validator passes) stay out. Still not shown: the environments plugin's rows, whose endpoint is undefined because `nopifyRequest` in lib/plugins/environments.js passes a URL string to `NopCommand` (as on main), so slice 4's `NOP_CHANGE` lines would miss them too unless that slice fixes it; and in the PR comment, the per-repo dedupe still hides a repo's alert row behind an earlier Repository diff row. The fix was not end-reviewed (review cap reached). | approved | 2026-11-24 |
+| 10 | 1 | 4, 13–15 | gap | Task 4 flattened only the four `{enabled}` flags. The first dev tick on `rc.10-pre.1` (2026-11-30 17:00Z, cold, both pods: 753 charged, 37 writes) still sent 12 protection PUTs that changed nothing, on the 12 repos whose suborg or repo file lists a bypass app. GitHub returns the apps, teams and users of `restrictions`, `bypass_pull_request_allowances` and `dismissal_restrictions` as objects, which mergeDeep matched by their display `name` ("Azure Pipelines") against the configured slug; and it keeps a configured `block_creations: true` as false when there are no push restrictions. Fixed in b836930: the lists are compared by slug and login, and `block_creations` without push restrictions is left out of the comparison (the PUT still sends it); [P-B-1](#p-b-1) and [P-B-2](#p-b-2) gained two tests each. Replayed on that tick's 19 PUTs with the live protection, 9 remain: the 7 to branches GitHub cannot protect, and 2 to configs that list an app GitHub does not keep. On prod, 753 of the 3,707 branches compared in the 6 days to 11-30 differed in an allow-list. Tasks 13 and 14 now name `rc.10-pre.2`. | approved | 2026-11-30 |
