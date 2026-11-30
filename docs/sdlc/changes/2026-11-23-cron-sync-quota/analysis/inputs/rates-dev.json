@@ -11,8 +11,10 @@
  "repo_rulesets": 5,
  "ruleset_writes": 1.0,
  "other_writes_per_run": 0,
+ "real_prot_put": 9,
  "sources": {
   "all": "dev tick 2026-11-23 12:00Z, one pod: 1,402 GitHub request lines (Loki)",
-  "grant_list_pages": "estimate: one org-role team on dev, 1-2 pages"
+  "grant_list_pages": "estimate: one org-role team on dev, 1-2 pages",
+  "real_prot_put": "dev ticks 2026-11-30 19:00Z and 20:00Z on rc.10-pre.2, every pod: 7 PUT .../protection - 404 (6 empty repos without main, 1 repo with protection disabled) and 2 PUT - 200 to configs that list an app GitHub does not keep"
  }
 }

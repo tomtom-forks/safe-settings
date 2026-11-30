@@ -345,7 +345,7 @@ flowchart TD
 
 | Slice | Name | Delivers | Seams | Behaviours | Status |
 |-------|------|----------|-------|------------|--------|
-| 1 | Stop writes that change nothing | Syncs stop writes that change nothing and read each repo once; one dev tick drops to at most 750 requests ([G1](change-design.md#g1), [G2](change-design.md#g2), [G3](change-design.md#g3), [G6-AC1](change-design.md#g6-ac1), [G6-AC3](change-design.md#g6-ac3)) | `lib/runCache.js`; the plugins diffable, branches, repository, teams, collaborators, archive and labels; settings.js archived collaborators mode, listing mark and NOP path without a check run; `test/unit/helpers/github.js`; a TOMTOM.md row | [P-B-1](#p-b-1)–[P-B-16](#p-b-16), [P-B-50](#p-b-50), [P-B-51](#p-b-51) | wip |
+| 1 | Stop writes that change nothing | Syncs stop writes that change nothing and read each repo once; one dev tick drops to at most 750 requests ([G1](change-design.md#g1), [G2](change-design.md#g2), [G3](change-design.md#g3), [G6-AC1](change-design.md#g6-ac1), [G6-AC3](change-design.md#g6-ac3)) | `lib/runCache.js`; the plugins diffable, branches, repository, teams, collaborators, archive and labels; settings.js archived collaborators mode, listing mark and NOP path without a check run; `test/unit/helpers/github.js`; a TOMTOM.md row | [P-B-1](#p-b-1)–[P-B-16](#p-b-16), [P-B-50](#p-b-50), [P-B-51](#p-b-51) | done |
 | 2 | Paced org-wide runs | Org-wide runs wait at the 5,000 floor, so webhooks keep their share, and their check runs go on the commit that started them, or nowhere ([G4](change-design.md#g4), [G5-AC5](change-design.md#g5-ac5)–[G5-AC7](change-design.md#g5-ac7)) | `lib/quotaGuard.js`; env.js; index.js guard, start check, check-run target and paced note; full-sync.js's paced call; settings.js guard per repo and check-run placement; `test/unit/helpers/robot.js`; TOMTOM.md knob and markers | [P-B-17](#p-b-17)–[P-B-31](#p-b-31) | unplanned |
 | 3 | Long runs follow their branch | A long run that writes picks up config merges, a superseded PR dry run stops, and a failed suborg directory read stops the run ([G8](change-design.md#g8), [G9](change-design.md#g9), [G5-AC9](change-design.md#g5-ac9)) | `Settings.BranchHead`; index.js branch baseline and reload loader; settings.js branch check, reload or stop, loadConfigMap; TOMTOM.md markers | [P-B-32](#p-b-32)–[P-B-40](#p-b-40), [P-B-52](#p-b-52) | unplanned |
 | 4 | Nightly CronJob on dev | Dev runs one paced full sync a night as `safe-settings-full-sync`, which reports whether it reached every repo, and the docs say how to check, start and pause it ([G5-AC1](change-design.md#g5-ac1)–[G5-AC4](change-design.md#g5-ac4), [G5-AC8](change-design.md#g5-ac8), [G6-AC2](change-design.md#g6-ac2), [G7](change-design.md#g7)) | `full-sync.js` report and exit; Dockerfile; nopcommand.js; settings.js listed/visited, lookup, config and listing flags, complete flag, `repos=`, `NOP_CHANGE`, per-repo error rows; the archive and rename NOP rows; the dev chart's `cronjob.yaml` and values; OPERATIONS.md and README; TOMTOM.md markers and CRON note | [P-B-41](#p-b-41)–[P-B-49](#p-b-49), [P-B-53](#p-b-53) | unplanned |
@@ -472,6 +472,13 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
    exit=0
    ```
 
+   ```text
+   $ git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.2 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.2.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md
+   # SSH-signed tag on c4d21cc = PR #29 head at the time; image built 2026-11-30 from a clean checkout of the tag with TOMTOM.md §6's build-image.sh (OPERATIONS.md §3 block)
+   2.1.18-tomtom-rc.10-pre.2 sha256:2b256865eb2eb9127560562566f7782cea0c301e82d0a3074f4fe9e255d1bea9 locked: write=False delete=False read=True
+   exit=0
+   ```
+
 14. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.2$'`
 
    ```text
@@ -483,9 +490,76 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
    exit=0
    ```
 
+   ```text
+   $ kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.2$'
+   # deployment PR merged 2026-11-30 18:19Z, synced ~18:20Z; pods q6cch and bmlp6 started 18:20:29Z and 18:20:40Z
+   deployment "safe-settings-deployment" successfully rolled out
+   2/2 pods Ready, tag 2.1.18-tomtom-rc.10-pre.2, imageID sha256:2b256865eb2e…
+   ExternalSecret Ready=True
+   exit=0
+   ```
+
 15. Count one dev pod's next hourly tick per endpoint with the team's Loki guide, and record `Dev tick after slice 1: charged=<n> writes=<n>` and its table in plan.md, covering [P-B-50](#p-b-50) (needs the user's Loki access) · verify: `grep -oE 'Dev tick after slice 1: charged=[0-9]+ writes=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30)} END {exit !ok}'`
+
+   ```text
+   $ grep -oE 'Dev tick after slice 1: charged=[0-9]+ writes=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30)} END {exit !ok}'
+   # rc.10-pre.2, pod xl829, 21:00Z tick: its second since it started at 19:12Z (config files 304=19); RECONCILE_DONE errors=12 archived_skipped=48 at 21:01:17Z; no other run in the window; pod 6swnn the same
+   Dev tick after slice 1: charged=724 writes=27
+   Cold first tick (pods xl829 and 6swnn, 20:00Z): charged=743 writes=27
+   # rc.10-pre.1, before deviation row 10: cold first tick 17:00Z 753/37 on both pods; warm 18:00Z 734/37 on pod px92z
+   # dev pods were evicted about every 40 minutes on 2026-11-30 (Karpenter, Underutilized), so most ticks were a pod's first, cold one
+   exit=0
+   ```
+
+   | Endpoint | rc.9, 2026-11-27 18:00Z | rc.10-pre.1, 11-30 18:00Z | after slice 1: rc.10-pre.2, 11-30 21:00Z | model, dev, after |
+   |---|---:|---:|---:|---:|
+   | GET `installation/repositories` | 3 | 3 | 3 | 3 |
+   | GET admin `settings.yml`, two dirs, tree | 4 | 4 | 4 | 4 |
+   | GET admin suborg and repo files (charged when 200) | 0 | 0 | 0 | 0 |
+   | GET `orgs/O/rulesets` (+ `/ID`) | 8 | 8 | 8 | 8 |
+   | GET `repos/O/R` | 492 | 162 | 162 | 160 |
+   | GET `…/branches/B/protection` | 162 | 162 | 162 | 160 |
+   | PUT `…/branches/B/protection` | 162 | 19 | 9 | 9 (was 0) |
+   | GET `…/vulnerability-alerts` | 0 | 162 | 162 | 160 |
+   | PUT `…/vulnerability-alerts` | 162 | 0 | 0 | 0 |
+   | GET repo teams (+ extra pages) | 125 | 125 | 125 | 125 |
+   | GET `orgs/O/security-managers` | 100 | 1 | 1 | 1 |
+   | GET team grant list | 0 | 1 | 1 | 2 |
+   | DELETE team grant | 88 | 0 | 0 | 0 |
+   | GET team + PUT team grant (`pp-ssu`) | 24 | 24 | 24 | 24 |
+   | GET autolinks, topics, labels | 38 | 38 | 38 | 38 |
+   | GET collaborators, invitations, memberships | 4 | 4 | 4 | 4 |
+   | repo rulesets: reads + writes (422) | 15 | 15 | 15 | 15 |
+   | environments | 4 | 4 | 4 | 4 |
+   | check run: GET commits + POST | 2 | 2 | 2 | 0 (2 until slice 2) |
+   | **Charged / writes** | **1,393 / 430** | **734 / 37** | **724 / 27** | **717 / 26** (+2 / +1 for the check run until slice 2) |
+
+   The 27 writes are 12 `pp-ssu` team PUTs, 7 protection PUTs to branches GitHub cannot protect (404), 2 protection PUTs to configs that list an app GitHub does not keep (`dx-rc-gha-whitelist` on `admin` and `dx-rc-jedrys-app-test`), 5 ruleset writes that answer 422, and the check run's POST. They recur every tick, and none of them is a write slice 1 meant to remove. A tick now takes about 1 min 20 s instead of 7 min 15 s.
+
 16. Compare that tick per endpoint with the model's dev rows (708 and 17, plus the check run's 2 calls until slice 2), correct each row off by more than 5% or 2 calls, and record `Dev tick vs model: measured <charged>/<writes>, model 708/17, <k> rows corrected, prod night <the corrected model's prod total, as printed>.` with the table in plan.md, covering [P-B-51](#p-b-51) · verify: `cd docs/sdlc/changes/2026-11-23-cron-sync-quota && P=$(python3 analysis/tickmodel.py analysis/inputs/coverage-prod.json analysis/inputs/rates-prod.json --scheduled | grep -oE 'charged [0-9,]+' | tail -1 | cut -d' ' -f2) && grep -qE "Dev tick vs model: measured [0-9]+/[0-9]+, .*prod night $P\." plan.md && [ "$(printf '%s' "$P" | tr -d ,)" -le 40000 ]`
+
+   ```text
+   $ cd docs/sdlc/changes/2026-11-23-cron-sync-quota && P=$(python3 analysis/tickmodel.py analysis/inputs/coverage-prod.json analysis/inputs/rates-prod.json --scheduled | grep -oE 'charged [0-9,]+' | tail -1 | cut -d' ' -f2) && grep -qE "Dev tick vs model: measured [0-9]+/[0-9]+, .*prod night $P\." plan.md && [ "$(printf '%s' "$P" | tr -d ,)" -le 40000 ]
+   Dev tick vs model: measured 724/27, model 708/17, 1 row corrected, prod night 38,957.
+   # overall: 724 against the model's 710 with the check run's 2 calls, +2.0%; writes 27 against 18
+   # corrected: PUT protection, 0 -> 9 (rates-dev.json real_prot_put): 7 branches GitHub cannot protect and 2 configs that list an app GitHub does not keep; the corrected dev model gives 717/26, or 719/27 with the check run, 5 calls under the tick
+   # within 5% or 2 calls: GET repo, protection and vulnerability-alerts 162 against 160 each (the org has 162 active repos, coverage-dev.json 160); team grant list 1 against 2
+   # prod: rates-prod.json real_prot_put 1,670, an upper bound (its sources entry), so one night is 38,957 instead of 37,287
+   exit=0
+   ```
+
 17. Between two ticks, turn Dependabot alerts off and flip one of [P-B-1](#p-b-1)'s four flags by hand on a dev repo whose config sets both; the next tick puts both back with one write each per pod, recorded in plan.md as `Drift put back on <owner>/<repo>: alerts writes=<n>, protection writes=<n>`, covering [P-B-2](#p-b-2), [P-B-3](#p-b-3) (needs the user: two writes in the dev org) · verify: `R=$(grep -oE 'Drift put back on [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk '{print $NF}') && [ -n "$R" ] && gh api "repos/$R/vulnerability-alerts" --silent`
+
+   ```text
+   $ R=$(grep -oE 'Drift put back on [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk '{print $NF}') && [ -n "$R" ] && gh api "repos/$R/vulnerability-alerts" --silent
+   Drift put back on tomtomsptesting/ss899-envprobe: alerts writes=2, protection writes=1
+   # protection: allow_force_pushes set to true by hand at 18:10:32Z (rc.10-pre.1); the branch_protection_rule webhook sync ("Branch Protection edited by a Human") put it back at 18:10:39Z with one PUT on one pod and no other write to the repo; read false at 18:12:46Z
+   # alerts: turned off by hand at 18:12:57Z; still off at 18:15:05Z with no App write (the App does not subscribe to security_and_analysis); the 19:00Z tick (rc.10-pre.2) put them back with one PUT per pod at 19:01:19Z and no protection write; 204 at 19:08Z
+   exit=0
+   ```
+
+   The task expects the next tick to put both back. The protection came back sooner, through the `branch_protection_rule` webhook sync 7 seconds after the edit, and the alerts through the tick. The two phases ran on different images, but neither code path changed between rc.10-pre.1 and rc.10-pre.2.
+
 18. Merge [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) once it is reviewed (needs the user and a reviewer) · verify: `gh pr view 29 -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
 
 ## Deviations from Design

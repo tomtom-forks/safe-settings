@@ -11,6 +11,7 @@
  "repo_rulesets": 1120,
  "ruleset_writes": 0.355,
  "other_writes_per_run": 211,
+ "real_prot_put": 1670,
  "sources": {
   "org_rulesets": "7 org rulesets read by the 2026-11-04 full syncs (Loki)",
   "prot_put": "a real run PUTs every protected branch it reads: dev 160/160; prod 834 of 834 protection diffs in 24 h came from the four unflattened flags",
@@ -22,6 +23,7 @@
   "archived_collab_put": "config entries on archived repos (upper bound); measured 1,238 distinct failing pairs in 10 days",
   "repo_rulesets": "approximated by configured rulesets",
   "ruleset_writes": "prod 147 writes / 798 lists = 0.184, divided by the 0.52 real-run share",
-  "other_writes_per_run": "prod 1,902 drift writes in 9 days, one-off (36 of 473 PATCHed repos recurred)"
+  "other_writes_per_run": "prod 1,902 drift writes in 9 days, one-off (36 of 473 PATCHed repos recurred)",
+  "real_prot_put": "upper bound for one night after slice 1 (2026-11-30, Loki): 818 branches answered the protection GET with 404 in the 2026-11-04 full dry runs, and a real run PUTs each (184 answered a PUT with 404 in November, a lower bound for the part that recurs); plus ~852 whose allow-lists still differ after comparing by slug and login (441 of the 3,707 branches compared 11-24..11-30, scaled to 7,160), part pending PR changes and one-off drift, part entries GitHub does not keep. One-off drift in other protection fields (203 of 3,707) is left out: a first night pays it once"
  }
 }
