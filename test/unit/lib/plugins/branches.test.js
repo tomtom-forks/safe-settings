@@ -428,4 +428,96 @@ describe('Branches against a real client on nock', () => {
     const diff = rows.find(row => row.action && row.action.modifications)
     expect(diff.action.modifications.branch.protection).toEqual({ lock_branch: true })
   })
+
+  // GitHub returns the apps, teams and users of an allowance or restriction list as objects whose
+  // `name` is a display name ("Azure Pipelines"); the config names them by slug or login.
+  const app = (slug, name) => ({ id: 9426, slug, name, owner: { login: 'microsoft' } })
+  const team = (slug, name) => ({ id: 7, slug, name, url: 'https://api.github.com/x' })
+  const user = (login) => ({ id: 3, login, type: 'User', url: 'https://api.github.com/x' })
+  const liveReviews = (lists = {}) => ({
+    url: 'https://api.github.com/x',
+    dismiss_stale_reviews: false,
+    require_code_owner_reviews: false,
+    required_approving_review_count: 1,
+    ...lists
+  })
+
+  it('P-B-1: allowance and restriction lists that GitHub returns as objects match the slugs and logins in the config, so no PUT', async () => {
+    api().get('/repos/o/r/branches/main/protection').reply(200, liveProtection({
+      required_pull_request_reviews: liveReviews({
+        dismissal_restrictions: { url: 'https://api.github.com/x', users: [user('alice')], teams: [team('core', 'Core Maintainers')], apps: [] },
+        bypass_pull_request_allowances: { users: [user('bob')], teams: [], apps: [app('azure-pipelines', 'Azure Pipelines')] }
+      }),
+      restrictions: { url: 'https://api.github.com/x', users: [], teams: [team('release', 'Release Managers')], apps: [app('deploy-bot', 'Deploy Bot')] },
+      block_creations: { url: 'https://api.github.com/x', enabled: true }
+    }))
+    const put = api().put('/repos/o/r/branches/main/protection').reply(200, {})
+    const plugin = new Branches(false, octokit, repo(), [{
+      name: 'main',
+      protection: configuredProtection({
+        required_pull_request_reviews: {
+          required_approving_review_count: 1,
+          dismissal_restrictions: { users: ['alice'], teams: ['core'], apps: [] },
+          bypass_pull_request_allowances: { users: ['bob'], teams: [], apps: ['azure-pipelines'] }
+        },
+        restrictions: { users: [], teams: ['release'], apps: ['deploy-bot'] },
+        block_creations: true
+      })
+    }], log, [])
+
+    await plugin.sync()
+
+    expect(puts()).toEqual([])
+    expect(put.isDone()).toBe(false)
+  })
+
+  it('P-B-1: block_creations: true without push restrictions, which GitHub keeps as false, gets no PUT', async () => {
+    api().get('/repos/o/r/branches/main/protection').reply(200, liveProtection())
+    const put = api().put('/repos/o/r/branches/main/protection').reply(200, {})
+    const plugin = new Branches(false, octokit, repo(), [{ name: 'main', protection: configuredProtection({ block_creations: true }) }], log, [])
+
+    await plugin.sync()
+
+    expect(puts()).toEqual([])
+    expect(put.isDone()).toBe(false)
+  })
+
+  it('P-B-2: an app the config adds to the bypass list gets exactly one PUT, naming the apps by slug', async () => {
+    api().get('/repos/o/r/branches/main/protection').reply(200, liveProtection({
+      required_pull_request_reviews: liveReviews({ bypass_pull_request_allowances: { users: [], teams: [], apps: [app('azure-pipelines', 'Azure Pipelines')] } })
+    }))
+    let body
+    api().put('/repos/o/r/branches/main/protection', b => { body = b; return true }).reply(200, {})
+    const plugin = new Branches(false, octokit, repo(), [{
+      name: 'main',
+      protection: configuredProtection({
+        required_pull_request_reviews: {
+          required_approving_review_count: 1,
+          bypass_pull_request_allowances: { users: [], teams: [], apps: ['azure-pipelines', 'gha-allowlist'] }
+        }
+      })
+    }], log, [])
+
+    await plugin.sync()
+
+    expect(puts()).toHaveLength(1)
+    expect(body.required_pull_request_reviews.bypass_pull_request_allowances.apps).toEqual(['azure-pipelines', 'gha-allowlist'])
+  })
+
+  it('P-B-2: with push restrictions configured, a block_creations difference gets exactly one PUT', async () => {
+    api().get('/repos/o/r/branches/main/protection').reply(200, liveProtection({
+      restrictions: { url: 'https://api.github.com/x', users: [], teams: [team('release', 'Release Managers')], apps: [] }
+    }))
+    let body
+    api().put('/repos/o/r/branches/main/protection', b => { body = b; return true }).reply(200, {})
+    const plugin = new Branches(false, octokit, repo(), [{
+      name: 'main',
+      protection: configuredProtection({ restrictions: { users: [], teams: ['release'], apps: [] }, block_creations: true })
+    }], log, [])
+
+    await plugin.sync()
+
+    expect(puts()).toHaveLength(1)
+    expect(body.block_creations).toBe(true)
+  })
 })
