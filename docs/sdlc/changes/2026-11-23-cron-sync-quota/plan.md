@@ -643,6 +643,12 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 9. Add the pacing and the check-run placement to TOMTOM.md's patch set, `SS_QUOTA_FLOOR` to its knobs and the four `QUOTA_*` lines to its markers, covering [P-B-31](#p-b-31) · verify: `grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]`
 
+   ```text
+   $ grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]
+   # §3 patch-set row and runtime delta, §4 SS_QUOTA_FLOOR, §5 the four QUOTA_* markers
+   exit=0
+   ```
+
 10. Run the slice's local checks · verify: `npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js`
 
 11. Push the slice to its PR and see CI pass on Node 18 and 20 (leaves the machine) · verify: `B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
