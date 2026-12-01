@@ -140,6 +140,20 @@ describe('slice 2: paced entry points and check-run placement', () => {
     expect(summaries.filter(summary => /paced to keep quota for webhooks/.test(summary) && /several hours/.test(summary))).toHaveLength(1)
   })
 
+  it('P-B-27: when the paced note cannot be written, the dry run still runs and completes its check run', async () => {
+    pullRequest(gh, ['.github/settings.yml'])
+    let patches = 0
+    gh.on('PATCH', '/repos/o/admin/check-runs/7', () => ++patches === 2 ? [500, { message: 'Server Error' }] : [200, { id: 7 }])
+    r.load()
+
+    const handled = watch(r.receive(deliveries.checkRunCreated()))
+
+    expect(await until(() => handled.ready || handled.error !== undefined)).toBe(true)
+    expect(handled.error).toBeUndefined()
+    expect(repoRequests(gh)).toHaveLength(4)
+    expect(gh.calls.filter(c => c.method === 'PATCH').map(c => c.body.status)).toEqual(['in_progress', undefined, 'completed'])
+  })
+
   describe('where the check run goes', () => {
     const checkRunPosts = () => gh.calls.filter(c => c.method === 'POST' && c.path === '/repos/o/admin/check-runs')
 
