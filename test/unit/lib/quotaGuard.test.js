@@ -176,6 +176,26 @@ describe('slice 2: the quota guard', () => {
     expect(quotaLines().filter(line => line.startsWith('QUOTA_RESUME'))).toEqual([`QUOTA_RESUME waited_s=${65 + 3600} remaining=14000`])
   })
 
+  it('P-B-19: after a pause, a /rate_limit answer below the floor keeps the run waiting, also when the pod\'s clock is ahead of GitHub\'s and another window is open', async () => {
+    const guard = newGuard(octokit, { floor: 5000, log })
+    const reset = nowSeconds() + 60
+    await answered('/repos/o/r1', quota(12000, nowSeconds() + 50 * 60))
+    await answered('/repos/o/r2', quota(4000, reset))
+    // GitHub has not reset the window yet, while the pod's clock is 5 s past its reset
+    rateLimitAnswers(rateLimitAnswer(4000, reset), rateLimitAnswer(14000, reset + 3600))
+
+    const room = watch(guard.waitForRoom())
+    jest.advanceTimersByTime(65000)
+    expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+    await settle(gh)
+    expect(room.ready).toBe(false)
+
+    jest.advanceTimersByTime(5000)
+    expect(await until(() => room.ready)).toBe(true)
+    expect(rateLimitCalls()).toBe(2)
+    expect(quotaLines().filter(line => line.startsWith('QUOTA_PAUSE'))).toHaveLength(2)
+  })
+
   describe('P-B-20: without a live reading, GET /rate_limit decides', () => {
     it('P-B-20: the first decision asks GET /rate_limit once; 9,000 is room, and the next decision uses that reading', async () => {
       const guard = newGuard(octokit, { floor: 5000, log })
@@ -318,6 +338,29 @@ describe('slice 2: the quota guard', () => {
 
       expect(await until(() => room.ready)).toBe(true)
       expect(rateLimitCalls()).toBe(0)
+    })
+
+    it('P-B-23: an answer whose reset is more than two hours ahead leaves the reading alone', async () => {
+      const guard = newGuard(octokit, { floor: 5000, log })
+      await answered('/repos/o/r1', quota(9000, nowSeconds() + 3600))
+      await answered('/repos/o/r2', quota(100, nowSeconds() + 10 * 24 * 3600))
+
+      const room = watch(guard.waitForRoom())
+
+      expect(await until(() => room.ready)).toBe(true)
+      expect(rateLimitCalls()).toBe(0)
+    })
+
+    it('P-B-23: a /rate_limit answer whose reset is days ahead is no reading: QUOTA_UNKNOWN, not a pause', async () => {
+      const guard = newGuard(octokit, { floor: 5000, log })
+      rateLimitAnswers(rateLimitAnswer(100, nowSeconds() + 30 * 24 * 3600))
+
+      const room = watch(guard.waitForRoom())
+
+      expect(await until(() => lines('warn').length > 0)).toBe(true)
+      expect(lines('warn')).toEqual([expect.stringMatching(/^QUOTA_UNKNOWN error=".*" retry_s=60$/)])
+      expect(quotaLines()).toEqual([])
+      expect(room.ready).toBe(false)
     })
 
     it('P-B-23: a low remaining on the answer of POST /app/installations/{id}/access_tokens causes no pause', async () => {

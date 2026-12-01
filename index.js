@@ -607,7 +607,10 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
         }
       }
       robot.log.debug(`Updating check run ${JSON.stringify(paced)}`)
-      await context.octokit.checks.update(paced)
+      // The note only informs: when it cannot be written, the dry run still runs and completes its check run
+      await context.octokit.checks.update(paced).catch(e => {
+        robot.log.warn(`Could not mark the dry run as paced: ${e.message}`)
+      })
       return syncAllSettings(true, context, context.repo(), pull_request.head.ref, pacedRun(context))
     }
 
