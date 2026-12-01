@@ -591,6 +591,14 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 3. Add `test/unit/index-paced.test.js` with failing entry-point tests, covering the start check of [P-B-17](#p-b-17) and [P-B-20](#p-b-20), [P-B-25](#p-b-25) and [P-B-27](#p-b-27)–[P-B-29](#p-b-29). A paced test also sees the run's first repo request once `/rate_limit` answers 14,000 after the reset, so an entry point that never syncs cannot pass it. The tests of [P-B-26](#p-b-26) and [P-B-30](#p-b-30) pass already: nothing is paced today, and every run posts on the newest commit · verify: `[ "$(npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[05789]):' --verbose 2>&1 | grep -oE '✕ P-B-(17|2[05789]):' | sort -u | grep -c .)" -eq 6 ] && npx jest test/unit/index-paced.test.js -t 'P-B-(26|30):'`
 
+   ```text
+   $ [ "$(npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[05789]):' --verbose 2>&1 | grep -oE '✕ P-B-(17|2[05789]):' | sort -u | grep -c .)" -eq 6 ] && npx jest test/unit/index-paced.test.js -t 'P-B-(26|30):'
+   # 13 tests fail on behavior: no GET /rate_limit, config and repo requests before the reset, no paced note, check runs on the newest commit
+   failing-ids=6
+   Tests:       13 skipped, 4 passed, 17 total
+   exit=0
+   ```
+
 4. Add `SS_QUOTA_FLOOR` to `lib/env.js`, with env tests for the default and an override, and `lib/quotaGuard.js`: readings from response and error headers, the lowest `remaining` among open core windows, `waitForRoom()` with one wait for concurrent callers, its own `GET /rate_limit` with `request: { retries: 0 }`, and the `QUOTA_*` lines, covering [P-B-17](#p-b-17), [P-B-19](#p-b-19)–[P-B-24](#p-b-24) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[79]|2[0-4]):' && npx jest test/unit/lib/env.test.js`
 
 5. Pass `run` into `Settings.syncAll` and `Settings.syncSelectedRepos`, and in `eachRepositoryRepos` have each worker ask `run.guard` before it takes its next repo, covering [P-B-18](#p-b-18) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'`
