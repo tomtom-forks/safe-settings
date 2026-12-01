@@ -661,6 +661,14 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 11. Push the slice to its PR and see CI pass on Node 18 and 20 (leaves the machine) · verify: `B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
 
+   ```text
+   $ B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings
+   # HEAD 9a23251 = head of tomtom-forks/safe-settings#30 (draft, base cron-quota-design), after the end-review fixes
+   test (18)	pass	23s	https://github.com/tomtom-forks/safe-settings/actions/runs/46633536385/job/142594001484
+   test (20)	pass	21s	https://github.com/tomtom-forks/safe-settings/actions/runs/46633536385/job/142594001809
+   exit=0
+   ```
+
 12. Tag the PR head `2.1.18-tomtom-rc.10-pre.3`, a dev pre-release as `rc.10-pre.2` was, then build and lock its image with the deployment repo's OPERATIONS.md §3 and record the digest in plan.md (needs the user: signed tag, registry login) · verify: `git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.3 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.3.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
 
 13. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.3$'`
