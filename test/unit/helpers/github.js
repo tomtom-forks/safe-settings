@@ -87,11 +87,20 @@ async function settle (gh, quiet = 1000) {
 // Every answer carries x-ratelimit-* headers, as GitHub's do: by default 14,000
 // calls left in a window that resets an hour after the answer. rateLimit()
 // changes them for the answers that follow, and a route's own headers win.
+// GET /rate_limit answers the window of those headers unless a test routes it.
 function fakeGitHub () {
   const routes = []
   const calls = []
   const METHODS = ['get', 'put', 'post', 'patch', 'delete']
   let rateLimitHeaders = () => quota(14000, nowSeconds() + 3600)
+  routes.push({
+    method: 'GET',
+    path: '/rate_limit',
+    reply: call => {
+      const headers = rateLimitHeaders ? rateLimitHeaders(call) : quota(14000, nowSeconds() + 3600)
+      return rateLimitAnswer(Number(headers['x-ratelimit-remaining']), Number(headers['x-ratelimit-reset']))
+    }
+  })
 
   const handle = method => function (uri, body) {
     const [path, qs] = uri.split('?')

@@ -22,8 +22,6 @@ describe('slice 2: paced entry points and check-run placement', () => {
     r = createRobot(gh)
     adminRepo(gh, { suborgs: { 'a.yml': SUBORG }, repoFiles: { 'r1.yml': LABELS } })
     managedRepos(gh, ['r1', 'r2'])
-    // Room, unless a test says otherwise
-    gh.on('GET', '/rate_limit', () => rateLimitAnswer(14000, nowSeconds() + 3600))
   })
   afterEach(() => {
     jest.useRealTimers()

@@ -651,6 +651,13 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 10. Run the slice's local checks · verify: `npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js`
 
+   ```text
+   $ npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js
+   Test Suites: 1 skipped, 24 passed, 24 of 25 total
+   Tests:       11 skipped, 253 passed, 264 total
+   exit=0   # standard clean; quotaGuard, index-paced and the helper tests also passed 5 runs in a row
+   ```
+
 11. Push the slice to its PR and see CI pass on Node 18 and 20 (leaves the machine) · verify: `B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
 
 12. Tag the PR head `2.1.18-tomtom-rc.10-pre.3`, a dev pre-release as `rc.10-pre.2` was, then build and lock its image with the deployment repo's OPERATIONS.md §3 and record the digest in plan.md (needs the user: signed tag, registry login) · verify: `git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.3 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.3.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
