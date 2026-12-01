@@ -8,7 +8,7 @@ async function performFullSync (appFn, nop) {
 
   try {
     const app = appFn(probot, {})
-    const settings = await app.syncInstallation(nop)
+    const settings = await app.syncInstallation(nop, { paced: true })
 
     if (settings.errors && settings.errors.length > 0) {
       probot.log.error('Errors occurred during full sync.')
