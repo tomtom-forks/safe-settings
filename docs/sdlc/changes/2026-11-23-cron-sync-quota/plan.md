@@ -611,6 +611,12 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 5. Pass `run` into `Settings.syncAll` and `Settings.syncSelectedRepos`, and in `eachRepositoryRepos` have each worker ask `run.guard` before it takes its next repo, covering [P-B-18](#p-b-18) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'`
 
+   ```text
+   $ npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'
+   Tests:       15 skipped, 2 passed, 17 total
+   exit=0
+   ```
+
 6. In index.js, let `syncAllSettings` take a `run` and ask `run.guard` before `settings.yml` is read, and let `syncInstallation` take `{ paced }`. The `CRON` tick and full-sync.js call `syncInstallation(nop, { paced: true })`; it, the `settings.yml` push, the org-level `repository_ruleset` event and the `settings.yml` PR dry run hand `syncAllSettings` a run whose `QuotaGuard` is built on the run's client just before the call, covering [P-B-17](#p-b-17), [P-B-20](#p-b-20), [P-B-25](#p-b-25), [P-B-26](#p-b-26) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[056]):'`
 
 7. In the `settings.yml` branch of the `check_run.created` handler, update the check run before the run starts, saying that the run is paced to keep quota for webhooks and can take several hours, covering [P-B-27](#p-b-27) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-27:'`
