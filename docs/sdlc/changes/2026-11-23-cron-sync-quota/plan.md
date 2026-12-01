@@ -627,6 +627,12 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 7. In the `settings.yml` branch of the `check_run.created` handler, update the check run before the run starts, saying that the run is paced to keep quota for webhooks and can take several hours, covering [P-B-27](#p-b-27) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-27:'`
 
+   ```text
+   $ npx jest test/unit/index-paced.test.js -t 'P-B-27:'
+   Tests:       16 skipped, 1 passed, 17 total
+   exit=0
+   ```
+
 8. Set `run.checkRunSha` in index.js (`null` for `syncInstallation` and the org-level ruleset event, `payload.after` for both push runs), and have `Settings.handleResults` post the check run on that commit without listing commits, or post none for `null`, covering [P-B-28](#p-b-28)–[P-B-30](#p-b-30) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(2[89]|30):'`
 
 9. Add the pacing and the check-run placement to TOMTOM.md's patch set, `SS_QUOTA_FLOOR` to its knobs and the four `QUOTA_*` lines to its markers, covering [P-B-31](#p-b-31) · verify: `grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]`
