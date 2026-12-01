@@ -593,6 +593,18 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
 
     if (settingsModified) {
       robot.log.debug(`Changes in '${Settings.FILE_PATH}' detected, doing a full synch...`)
+      // TomTom: a paced dry run can wait hours for the quota's reset, so its check run says so from the start
+      const paced = {
+        owner: payload.repository.owner.login,
+        repo: payload.repository.name,
+        check_run_id: payload.check_run.id,
+        output: {
+          title: 'Paced dry run',
+          summary: 'This dry run reads every repository. It is paced to keep quota for webhooks and can take several hours.'
+        }
+      }
+      robot.log.debug(`Updating check run ${JSON.stringify(paced)}`)
+      await context.octokit.checks.update(paced)
       return syncAllSettings(true, context, context.repo(), pull_request.head.ref, pacedRun(context))
     }
 
