@@ -601,6 +601,14 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 4. Add `SS_QUOTA_FLOOR` to `lib/env.js`, with env tests for the default and an override, and `lib/quotaGuard.js`: readings from response and error headers, the lowest `remaining` among open core windows, `waitForRoom()` with one wait for concurrent callers, its own `GET /rate_limit` with `request: { retries: 0 }`, and the `QUOTA_*` lines, covering [P-B-17](#p-b-17), [P-B-19](#p-b-19)–[P-B-24](#p-b-24) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[79]|2[0-4]):' && npx jest test/unit/lib/env.test.js`
 
+   ```text
+   $ npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[79]|2[0-4]):' && npx jest test/unit/lib/env.test.js
+   Tests:       2 skipped, 15 passed, 17 total
+   Tests:       16 passed, 16 total
+   exit=0
+   # P-B-21 fails when the guard's GET /rate_limit may retry (checked by dropping `request: { retries: 0 }`)
+   ```
+
 5. Pass `run` into `Settings.syncAll` and `Settings.syncSelectedRepos`, and in `eachRepositoryRepos` have each worker ask `run.guard` before it takes its next repo, covering [P-B-18](#p-b-18) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'`
 
 6. In index.js, let `syncAllSettings` take a `run` and ask `run.guard` before `settings.yml` is read, and let `syncInstallation` take `{ paced }`. The `CRON` tick and full-sync.js call `syncInstallation(nop, { paced: true })`; it, the `settings.yml` push, the org-level `repository_ruleset` event and the `settings.yml` PR dry run hand `syncAllSettings` a run whose `QuotaGuard` is built on the run's client just before the call, covering [P-B-17](#p-b-17), [P-B-20](#p-b-20), [P-B-25](#p-b-25), [P-B-26](#p-b-26) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[056]):'`

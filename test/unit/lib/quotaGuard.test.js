@@ -231,20 +231,27 @@ describe('slice 2: the quota guard', () => {
     const room = watch(guard.waitForRoom())
 
     // The retry plugin starts each request from a timer, so the clock moves on a second at a time
-    for (let second = 0; second < 59; second++) {
+    const tick = async () => {
       jest.advanceTimersByTime(1000)
       await settle(gh, 300)
+    }
+    for (let second = 0; second < 10 && lines('warn').length === 0; second++) {
+      await tick()
+    }
+    expect(lines('warn')).toEqual(['QUOTA_UNKNOWN error=500 retry_s=60'])
+    const failedAt = Date.now()
+
+    while (Date.now() < failedAt + 59000) {
+      await tick()
     }
     expect(rateLimitCalls()).toBe(1)
     expect(room.ready).toBe(false)
     expect(room.error).toBeUndefined()
-    expect(lines('warn')).toEqual(['QUOTA_UNKNOWN error=500 retry_s=60'])
 
-    for (let second = 0; second < 5; second++) {
-      jest.advanceTimersByTime(1000)
-      await settle(gh, 300)
+    while (Date.now() < failedAt + 70000 && !room.ready) {
+      await tick()
     }
-    expect(await until(() => room.ready)).toBe(true)
+    expect(room.ready).toBe(true)
     expect(rateLimitCalls()).toBe(2)
   })
 
