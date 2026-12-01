@@ -572,7 +572,22 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 1. Add `test/unit/helpers/robot.js`, a fake robot that loads index.js with the real `Settings` and hands out clients on nock, with a passing seam test next to it (a `repository.edited` delivery reaches nock, and so does a request sent after `jest.advanceTimersByTime` under fake timers), and give `fakeGitHub()` default `x-ratelimit-*` headers. Then open the slice's PR against `cron-quota-design` while [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) is open, else against `main` after rebasing as in task 15, and see CI pass on Node 18 and 20, an early probe of fake timers with nock on CI's Node versions (leaves the machine) · verify: `test -f test/unit/helpers/robot.js && B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
 
+   ```text
+   $ test -f test/unit/helpers/robot.js && B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings
+   # HEAD 8a7e4b5 = head of tomtom-forks/safe-settings#30 (draft, base cron-quota-design); the seam test's 5 tests pass on both
+   test (18)	pass	25s	https://github.com/tomtom-forks/safe-settings/actions/runs/46627066562/job/142571492432
+   test (20)	pass	26s	https://github.com/tomtom-forks/safe-settings/actions/runs/46627066562/job/142571491794
+   exit=0
+   ```
+
 2. Add `test/unit/lib/quotaGuard.test.js` with failing tests of the guard on a client on nock and of the guard in a `Settings` run's repo loop, covering [P-B-17](#p-b-17)–[P-B-24](#p-b-24). [P-B-21](#p-b-21)'s client has retries on, so a guard that let its own `GET /rate_limit` retry would fail it · verify: `[ "$(npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[7-9]|2[0-4]):' --verbose 2>&1 | grep -oE '✕ P-B-(1[7-9]|2[0-4]):' | sort -u | grep -c .)" -eq 8 ]`
+
+   ```text
+   $ [ "$(npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[7-9]|2[0-4]):' --verbose 2>&1 | grep -oE '✕ P-B-(1[7-9]|2[0-4]):' | sort -u | grep -c .)" -eq 8 ]
+   # 17 tests, each failing on Cannot find module '../../../lib/quotaGuard'
+   failing-ids=8
+   exit=0
+   ```
 
 3. Add `test/unit/index-paced.test.js` with failing entry-point tests, covering the start check of [P-B-17](#p-b-17) and [P-B-20](#p-b-20), [P-B-25](#p-b-25) and [P-B-27](#p-b-27)–[P-B-29](#p-b-29). A paced test also sees the run's first repo request once `/rate_limit` answers 14,000 after the reset, so an entry point that never syncs cannot pass it. The tests of [P-B-26](#p-b-26) and [P-B-30](#p-b-30) pass already: nothing is paced today, and every run posts on the newest commit · verify: `[ "$(npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[05789]):' --verbose 2>&1 | grep -oE '✕ P-B-(17|2[05789]):' | sort -u | grep -c .)" -eq 6 ] && npx jest test/unit/index-paced.test.js -t 'P-B-(26|30):'`
 
