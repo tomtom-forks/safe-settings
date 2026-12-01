@@ -18,11 +18,13 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
   // push, an org-level ruleset event and the dry run of a PR that changes settings.yml. Their quota guard, built on
   // the run's client just before the run, keeps the run from loading its config or starting a repo while fewer
   // than SS_QUOTA_FLOOR calls are left in the hour, so webhooks keep their share. It logs through the run's logger.
-  function pacedRun (context) {
-    return { guard: new QuotaGuard(context.octokit, { floor: env.SS_QUOTA_FLOOR, log: context.log }) }
+  function pacedRun (context, options = {}) {
+    return { ...options, guard: new QuotaGuard(context.octokit, { floor: env.SS_QUOTA_FLOOR, log: context.log }) }
   }
 
-  // `run` (TomTom): the run options Settings gets; a paced run's guard decides first, before any config read
+  // `run` (TomTom): the run options Settings gets; a paced run's guard decides first, before any config read.
+  // run.checkRunSha says where a run that is not a dry run posts its check run: null, nowhere (a scheduled run,
+  // an org-level ruleset event); a sha, on that commit (a push's `after`); absent, on the admin repo's newest commit.
   async function syncAllSettings (nop, context, repo = context.repo(), ref, run) {
     try {
       if (run && run.guard) {
@@ -76,7 +78,7 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
     }
   }
 
-  async function syncSelectedSettings (nop, context, repos, subOrgs, ref) {
+  async function syncSelectedSettings (nop, context, repos, subOrgs, ref, run) {
     try {
       deploymentConfig = await loadYamlFileSystem()
       robot.log.debug(`deploymentConfig is ${JSON.stringify(deploymentConfig)}`)
@@ -84,7 +86,7 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
       const runtimeConfig = await configManager.loadGlobalSettingsYaml()
       const config = Object.assign({}, deploymentConfig, runtimeConfig)
       robot.log.debug(`config for ref ${ref} is ${JSON.stringify(config)}`)
-      return Settings.syncSelectedRepos(nop, context, repos, subOrgs, config, ref)
+      return Settings.syncSelectedRepos(nop, context, repos, subOrgs, config, ref, run)
     } catch (e) {
       if (nop) {
         let filename = env.SETTINGS_FILE_PATH
@@ -246,7 +248,8 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
         log: robot.log,
         repo: () => { return { repo: env.ADMIN_REPO, owner: installation.account.login } }
       }
-      const run = paced ? pacedRun(context) : {}
+      // A scheduled run has no commit of its own, so it posts no check run
+      const run = paced ? pacedRun(context, { checkRunSha: null }) : { checkRunSha: null }
       return syncAllSettings(nop, context, context.repo(), undefined, run)
     }
     return null
@@ -273,7 +276,7 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
     })
     if (settingsModified) {
       robot.log.debug(`Changes in '${Settings.FILE_PATH}' detected, doing a full synch...`)
-      return syncAllSettings(false, context, context.repo(), undefined, pacedRun(context))
+      return syncAllSettings(false, context, context.repo(), undefined, pacedRun(context, { checkRunSha: payload.after }))
     }
 
     let repoChanges = getAllChangedRepoConfigs(payload, context.repo().owner)
@@ -286,7 +289,7 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
     robot.log.debug(`deduped subOrgs ${JSON.stringify(subOrgChanges)}`)
 
     if (repoChanges.length > 0 || subOrgChanges.length > 0) {
-      return syncSelectedSettings(false, context, repoChanges, subOrgChanges)
+      return syncSelectedSettings(false, context, repoChanges, subOrgChanges, undefined, { checkRunSha: payload.after })
     }
 
     robot.log.debug(`No changes in '${Settings.FILE_PATH}' detected, returning...`)
@@ -348,7 +351,7 @@ module.exports = (robot, { getRouter }, Settings = require('./lib/settings')) =>
       const updatedContext = Object.assign({}, context, {
         repo: () => { return { repo: env.ADMIN_REPO, owner: payload.organization.login } }
       })
-      return syncAllSettings(false, updatedContext, updatedContext.repo(), undefined, pacedRun(updatedContext))
+      return syncAllSettings(false, updatedContext, updatedContext.repo(), undefined, pacedRun(updatedContext, { checkRunSha: null }))
     } else {
       return syncSettings(false, context)
     }

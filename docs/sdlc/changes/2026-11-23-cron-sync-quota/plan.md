@@ -635,6 +635,12 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 8. Set `run.checkRunSha` in index.js (`null` for `syncInstallation` and the org-level ruleset event, `payload.after` for both push runs), and have `Settings.handleResults` post the check run on that commit without listing commits, or post none for `null`, covering [P-B-28](#p-b-28)–[P-B-30](#p-b-30) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(2[89]|30):'`
 
+   ```text
+   $ npx jest test/unit/index-paced.test.js -t 'P-B-(2[89]|30):'
+   Tests:       11 skipped, 6 passed, 17 total
+   exit=0
+   ```
+
 9. Add the pacing and the check-run placement to TOMTOM.md's patch set, `SS_QUOTA_FLOOR` to its knobs and the four `QUOTA_*` lines to its markers, covering [P-B-31](#p-b-31) · verify: `grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]`
 
 10. Run the slice's local checks · verify: `npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js`
