@@ -143,12 +143,13 @@ function fakeGitHub () {
 
 // A Settings instance on a client, with the config files already loaded
 // (as the existing archived-transport test does), ready for updateAll() or updateRepos().
-function newSettings ({ config, nop = false, octokit, subOrgConfigs = {}, repoConfigs = {}, payload = {} }) {
+// `run` is the run options index.js hands a run (slice 2: its quota guard).
+function newSettings ({ config, nop = false, octokit, subOrgConfigs = {}, repoConfigs = {}, payload = {}, run, log }) {
   const Settings = require('../../../lib/settings')
-  const log = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }
+  log = log || { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }
   const admin = { owner: 'o', repo: 'admin' }
   const context = { payload: { installation: { id: 1 }, ...payload }, octokit, log, repo: () => admin }
-  const settings = new Settings(nop, context, admin, config, 'main')
+  const settings = new Settings(nop, context, admin, config, 'main', undefined, run)
   settings.subOrgConfigs = subOrgConfigs
   settings.repoConfigs = repoConfigs
   return { settings, log }
