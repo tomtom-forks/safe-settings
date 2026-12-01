@@ -36,26 +36,76 @@ function api () {
 
 module.exports = { API, createOctokit, recordRequests, api }
 
+// The x-ratelimit-* headers of one GitHub answer: `remaining` calls left in the window that resets at
+// `reset` (epoch seconds). Without a `resource`, the answer carries no x-ratelimit-resource header.
+function quota (remaining, reset, resource = 'core') {
+  const headers = {
+    'x-ratelimit-limit': '15000',
+    'x-ratelimit-remaining': String(remaining),
+    'x-ratelimit-used': String(15000 - remaining),
+    'x-ratelimit-reset': String(reset)
+  }
+  if (resource) {
+    headers['x-ratelimit-resource'] = resource
+  }
+  return headers
+}
+
+// Seconds since the epoch on the clock the code under test sees (a fake one under fake timers)
+const nowSeconds = () => Math.floor(Date.now() / 1000)
+
+// The answer of GET /rate_limit: its body's core window, and the same numbers in its headers
+function rateLimitAnswer (remaining, reset) {
+  const core = { limit: 15000, used: 15000 - remaining, remaining, reset, resource: 'core' }
+  return [200, { resources: { core }, rate: core }, quota(remaining, reset)]
+}
+
+// Lets the event loop turn until done() is true, for at most `turns` turns, and says whether it is.
+// One nock answer takes up to about 100 turns, also under fake timers: nock answers through promises,
+// process.nextTick and setImmediate, which the tests leave real.
+async function until (done, turns = 20000) {
+  for (let i = 0; i < turns && !done(); i++) {
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return done()
+}
+
+// Lets the event loop turn until the fake GitHub has had no new request for `quiet` turns
+async function settle (gh, quiet = 1000) {
+  let seen = gh.calls.length
+  let still = 0
+  for (let i = 0; i < 50000 && still < quiet; i++) {
+    await new Promise(resolve => setImmediate(resolve))
+    still = gh.calls.length === seen ? still + 1 : 0
+    seen = gh.calls.length
+  }
+}
+
 // A fake GitHub for whole-run tests. Routes answer by method and path; every
 // request is recorded, and a request without a route answers 418 and shows in
 // the counts, so a test that lists the requests it expects fails on any extra.
+// Every answer carries x-ratelimit-* headers, as GitHub's do: by default 14,000
+// calls left in a window that resets an hour after the answer. rateLimit()
+// changes them for the answers that follow, and a route's own headers win.
 function fakeGitHub () {
   const routes = []
   const calls = []
   const METHODS = ['get', 'put', 'post', 'patch', 'delete']
+  let rateLimitHeaders = () => quota(14000, nowSeconds() + 3600)
 
   const handle = method => function (uri, body) {
     const [path, qs] = uri.split('?')
     const query = Object.fromEntries(new URLSearchParams(qs || ''))
     const call = { method, path, query, body }
     calls.push(call)
+    const limits = rateLimitHeaders ? rateLimitHeaders(call) : {}
     const route = routes.find(r => r.method === method && (r.path instanceof RegExp ? r.path.test(path) : r.path === path))
     if (!route) {
-      return [418, { message: `no route in the test for ${method} ${path}` }]
+      return [418, { message: `no route in the test for ${method} ${path}` }, { 'content-type': 'application/json', ...limits }]
     }
     const answer = typeof route.reply === 'function' ? route.reply(call) : route.reply
     const [status, payload, headers] = answer
-    return [status, payload === undefined ? '' : payload, { 'content-type': 'application/json', ...headers }]
+    return [status, payload === undefined ? '' : payload, { 'content-type': 'application/json', ...limits, ...headers }]
   }
 
   const scope = nock(API).persist()
@@ -70,6 +120,11 @@ function fakeGitHub () {
     // set up the common case and then override one answer.
     on (method, path, reply) {
       routes.unshift({ method, path, reply })
+      return this
+    },
+    // rateLimit(call => quota(4999, reset)) for the answers that follow; rateLimit(null) sends none
+    rateLimit (headers) {
+      rateLimitHeaders = headers
       return this
     },
     // { 'GET /repos/o/r': 1, ... } over every request made so far, query strings left out
@@ -110,3 +165,8 @@ function installationRepos (gh, repos) {
 module.exports.fakeGitHub = fakeGitHub
 module.exports.newSettings = newSettings
 module.exports.installationRepos = installationRepos
+module.exports.quota = quota
+module.exports.nowSeconds = nowSeconds
+module.exports.rateLimitAnswer = rateLimitAnswer
+module.exports.until = until
+module.exports.settle = settle
