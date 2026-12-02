@@ -691,6 +691,15 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 14. Read one dev pod's next hourly tick with the team's Loki guide, and record `Dev tick after slice 2: charged=<n> writes=<n> rate_limit=<n> check_run=<n> pauses=<n>` and the tick's `QUOTA_GUARD` line in plan.md, covering [P-B-24](#p-b-24) and [P-B-28](#p-b-28) on real GitHub (needs the user's Loki access). Expected: one `GET /rate_limit` (two if the window resets during the tick), no commits listing or check-run POST, no `QUOTA_PAUSE` or `QUOTA_UNKNOWN` (`pauses=` counts both), and about 2 charged calls and 1 write fewer than slice 1's 724 and 27 · verify: `grep -oE 'Dev tick after slice 2: charged=[0-9]+ writes=[0-9]+ rate_limit=[0-9]+ check_run=[0-9]+ pauses=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30 && ($11 == 1 || $11 == 2) && $13 == 0 && $15 == 0)} END {exit !ok}' && grep -qE 'QUOTA_GUARD floor=5000 remaining=[0-9]+ reset=[0-9]{4}-[0-9]{2}-[0-9]{2}T' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
 
+   ```text
+   $ grep -oE 'Dev tick after slice 2: charged=[0-9]+ writes=[0-9]+ rate_limit=[0-9]+ check_run=[0-9]+ pauses=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30 && ($11 == 1 || $11 == 2) && $13 == 0 && $15 == 0)} END {exit !ok}' && grep -qE 'QUOTA_GUARD floor=5000 remaining=[0-9]+ reset=[0-9]{4}-[0-9]{2}-[0-9]{2}T' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md
+   # rc.10-pre.3, pod 4q8pc, 16:00Z tick: the next after the rollout, and the pod's first since it started at 15:44:02Z, so cold (config files 200=19); RECONCILE_DONE errors=12 archived_skipped=48 at 16:01:27Z; no other run in the window; 744 request lines
+   Dev tick after slice 2: charged=742 writes=26 rate_limit=1 check_run=0 pauses=0
+   2026-12-02T16:00:01Z QUOTA_GUARD floor=5000 remaining=14870 reset=2026-12-02T16:00:03.000Z
+   # the start check's reading came from GET /rate_limit, the run's first request. charged counts every line but the 304s and the 2 App-JWT lines, as for slice 1, so it includes the free GET /rate_limit: GitHub charged 741, 2 fewer than slice 1's cold tick (743), with no commits listing and no check-run POST; writes 26 = slice 1's 27 less the check-run POST
+   exit=0
+   ```
+
 15. Merge the slice's PR once it is reviewed and [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) has merged. While the branch still holds slice 1's own commits, rebase it first with `git rebase --onto origin/main <the last slice 1 commit it holds>` (7de407b when this plan was written), since #29 lands on `main` as one squashed commit (needs the user and a reviewer) · verify: `gh pr view "$(git branch --show-current)" -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
 
 ## Deviations from Design
