@@ -1,7 +1,8 @@
 /* eslint-disable no-undef */
 // Slice 2's entry points: which runs index.js paces, the start check before a paced run's config load, the
 // paced dry run's note, and where a run's check run goes. index.js runs on the fake robot with the real Settings,
-// on nock, under fake timers that start at a whole second (nextTick and setImmediate stay real, so nock answers).
+// on nock, under fake timers that start at a whole second; nextTick and setImmediate stay real, and nock answers
+// through Node's own timers module, which fake timers leave real as well.
 const nock = require('nock')
 const { fakeGitHub, quota, rateLimitAnswer, nowSeconds, until, settle } = require('./helpers/github')
 const { createRobot, adminRepo, managedRepos, pullRequest, deliveries, repoRequests, LABELS } = require('./helpers/robot')
@@ -36,6 +37,9 @@ describe('slice 2: paced entry points and check-run placement', () => {
     return watched
   }
   const reconciled = () => r.lines('info').some(line => line.startsWith('RECONCILE_DONE'))
+  // The guard logs QUOTA_PAUSE in the turn in which it starts the fake timer the run waits on: a test that moves
+  // the clock waits for that line first, so that the timer exists when the clock moves
+  const paused = () => r.lines('info').some(line => line.startsWith('QUOTA_PAUSE'))
   const deliver = delivery => {
     r.load()
     const handled = watch(r.receive(delivery))
@@ -93,6 +97,7 @@ describe('slice 2: paced entry points and check-run placement', () => {
       gh.on('GET', '/rate_limit', () => nowSeconds() < reset ? rateLimitAnswer(4000, reset) : rateLimitAnswer(14000, reset + 3600))
       const ended = deliver(deliveries.orgRuleset())
 
+      expect(await until(paused)).toBe(true)
       await settle(gh)
       expect(gh.calls.filter(c => c.path.startsWith('/repos/o/admin/contents/'))).toEqual([])
       expect(gh.calls.filter(c => c.path === '/rate_limit')).toHaveLength(1)
@@ -110,6 +115,7 @@ describe('slice 2: paced entry points and check-run placement', () => {
       belowTheFloorUntil(reset)
 
       const ended = start()
+      expect(await until(paused)).toBe(true)
       await settle(gh)
       expect(repoRequests(gh)).toEqual([])
 

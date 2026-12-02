@@ -1,6 +1,6 @@
 /* eslint-disable no-undef */
 const nock = require('nock')
-const { createOctokit, recordRequests, api } = require('./github')
+const { createOctokit, recordRequests, api, fakeGitHub, until, settle } = require('./github')
 
 describe('test seam: ProbotOctokit on nock', () => {
   beforeAll(() => nock.disableNetConnect())
@@ -42,5 +42,40 @@ describe('test seam: ProbotOctokit on nock', () => {
   it('refuses a request nock was not told about', async () => {
     const octokit = createOctokit()
     await expect(octokit.repos.get({ owner: 'o', repo: 'unlisted' })).rejects.toBeDefined()
+  })
+})
+
+// nock answers through Node's own timers module, which fake timers leave real, and a slow CI runner adds real
+// time between event-loop turns: the helpers that wait for a run must wait by real time, not count turns.
+describe('test seam: waiting under fake timers', () => {
+  const realTimers = require('timers')
+
+  beforeAll(() => nock.disableNetConnect())
+  afterAll(() => nock.enableNetConnect())
+  beforeEach(() => jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate'] }))
+  afterEach(() => {
+    jest.useRealTimers()
+    nock.cleanAll()
+  })
+
+  it('settle() waits by real time: with a 500 ms quiet window, it returns after an answer whose handling takes 30 ms of real time', async () => {
+    const gh = fakeGitHub()
+    gh.on('GET', '/repos/o/r1', [200, {}])
+    // Once its answer is handled, 30 ms of real time after it arrives, the client starts a fake 60 s timer
+    createOctokit().request('GET /repos/o/r1')
+      .then(() => new Promise(resolve => realTimers.setTimeout(resolve, 30)))
+      .then(() => setTimeout(() => {}, 60000))
+
+    await settle(gh, 500)
+
+    expect(gh.calls.map(c => c.path)).toEqual(['/repos/o/r1'])
+    expect(jest.getTimerCount()).toBe(1)
+  })
+
+  it('until() waits by real time: a condition that comes true 1 s of real time later', async () => {
+    let done = false
+    realTimers.setTimeout(() => { done = true }, 1000)
+
+    expect(await until(() => done)).toBe(true)
   })
 })

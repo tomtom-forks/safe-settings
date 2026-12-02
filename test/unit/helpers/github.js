@@ -54,30 +54,39 @@ function quota (remaining, reset, resource = 'core') {
 // Seconds since the epoch on the clock the code under test sees (a fake one under fake timers)
 const nowSeconds = () => Math.floor(Date.now() / 1000)
 
+// Milliseconds on the real clock. Tests install fake timers after this module loads, and they replace the global
+// Date, not the function read here.
+const realNow = Date.now
+
 // The answer of GET /rate_limit: its body's core window, and the same numbers in its headers
 function rateLimitAnswer (remaining, reset) {
   const core = { limit: 15000, used: 15000 - remaining, remaining, reset, resource: 'core' }
   return [200, { resources: { core }, rate: core }, quota(remaining, reset)]
 }
 
-// Lets the event loop turn until done() is true, for at most `turns` turns, and says whether it is.
-// One nock answer takes up to about 100 turns, also under fake timers: nock answers through promises,
-// process.nextTick and setImmediate, which the tests leave real.
-async function until (done, turns = 20000) {
-  for (let i = 0; i < turns && !done(); i++) {
+// Lets the event loop turn until done() is true, for at most `ms` of real time, and says whether it is.
+// Waits are real time, not a count of event-loop turns: nock answers through Node's own timers module, which
+// fake timers leave real, so each answer takes a millisecond or more of real time, and a slow CI runner adds more.
+async function until (done, ms = 4000) {
+  const end = realNow() + ms
+  while (!done() && realNow() < end) {
     await new Promise(resolve => setImmediate(resolve))
   }
   return done()
 }
 
-// Lets the event loop turn until the fake GitHub has had no new request for `quiet` turns
-async function settle (gh, quiet = 1000) {
+// Lets the event loop turn until the fake GitHub has had no new request for `quiet` ms of real time. A quiet
+// event loop is no proof that a run waits on a fake timer: before a test moves the clock, it waits for the
+// line the run logs when it starts that timer.
+async function settle (gh, quiet = 100) {
   let seen = gh.calls.length
-  let still = 0
-  for (let i = 0; i < 50000 && still < quiet; i++) {
+  let since = realNow()
+  while (realNow() - since < quiet) {
     await new Promise(resolve => setImmediate(resolve))
-    still = gh.calls.length === seen ? still + 1 : 0
-    seen = gh.calls.length
+    if (gh.calls.length !== seen) {
+      seen = gh.calls.length
+      since = realNow()
+    }
   }
 }
 

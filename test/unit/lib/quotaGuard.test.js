@@ -1,7 +1,7 @@
 /* eslint-disable no-undef */
 // The quota guard of a paced run (slice 2): its decisions and readings on a client on nock, and its pause in
-// a Settings run's repo loop. Fake timers start at a whole second, with nextTick and setImmediate left real,
-// so nock still answers.
+// a Settings run's repo loop. Fake timers start at a whole second, with nextTick and setImmediate left real. nock
+// answers through Node's own timers module, which fake timers leave real as well.
 const nock = require('nock')
 const { createOctokit, fakeGitHub, newSettings, installationRepos, quota, rateLimitAnswer, nowSeconds, until, settle } = require('../helpers/github')
 
@@ -33,6 +33,9 @@ describe('slice 2: the quota guard', () => {
   const lines = level => log[level].mock.calls.map(args => args[0])
   const quotaLines = () => lines('info').filter(line => line.startsWith('QUOTA_'))
   const rateLimitCalls = () => gh.calls.filter(c => c.path === '/rate_limit').length
+  // The guard logs QUOTA_PAUSE, or QUOTA_UNKNOWN, in the turn in which it starts the fake timer it waits on. Before
+  // a test moves the clock, it waits for the count-th such line, so that the timer exists when the clock moves.
+  const parked = count => until(() => lines('info').filter(line => line.startsWith('QUOTA_PAUSE')).length + lines('warn').length >= count)
   // One request of the run, whose answer carries `headers`
   const answered = (path, headers) => {
     gh.on('GET', path, [200, {}, headers])
@@ -110,6 +113,7 @@ describe('slice 2: the quota guard', () => {
       const run = watch(settings.updateAll())
 
       expect(await until(() => finished('r1'))).toBe(true)
+      expect(await parked(1)).toBe(true)
       await settle(gh)
       expect(started('r2')).toBe(false)
       expect(quotaLines()).toContain(`QUOTA_PAUSE remaining=4999 floor=5000 resume_at=${iso(reset + 5)}`)
@@ -136,6 +140,7 @@ describe('slice 2: the quota guard', () => {
       const run = watch(settings.updateAll())
 
       expect(await until(() => ['r1', 'r2', 'r3', 'r4'].every(finished))).toBe(true)
+      expect(await parked(1)).toBe(true)
       await settle(gh)
       expect(['r5', 'r6'].filter(started)).toEqual([])
 
@@ -156,12 +161,14 @@ describe('slice 2: the quota guard', () => {
     rateLimitAnswers(rateLimitAnswer(3000, second), rateLimitAnswer(14000, second + 3600))
 
     const room = watch(guard.waitForRoom())
+    expect(await parked(1)).toBe(true)
     await settle(gh)
     expect(room.ready).toBe(false)
     expect(rateLimitCalls()).toBe(0)
 
     jest.advanceTimersByTime(65000)
     expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+    expect(await parked(2)).toBe(true)
     await settle(gh)
     expect(room.ready).toBe(false)
 
@@ -185,8 +192,10 @@ describe('slice 2: the quota guard', () => {
     rateLimitAnswers(rateLimitAnswer(4000, reset), rateLimitAnswer(14000, reset + 3600))
 
     const room = watch(guard.waitForRoom())
+    expect(await parked(1)).toBe(true)
     jest.advanceTimersByTime(65000)
     expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+    expect(await parked(2)).toBe(true)
     await settle(gh)
     expect(room.ready).toBe(false)
 
@@ -229,6 +238,7 @@ describe('slice 2: the quota guard', () => {
 
       const room = watch(guard.waitForRoom())
       expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+      expect(await parked(1)).toBe(true)
       await settle(gh)
       expect(room.ready).toBe(false)
 
@@ -250,28 +260,27 @@ describe('slice 2: the quota guard', () => {
 
     const room = watch(guard.waitForRoom())
 
-    // The retry plugin starts each request from a timer, so the clock moves on a second at a time
-    const tick = async () => {
-      jest.advanceTimersByTime(1000)
-      await settle(gh, 300)
+    // The retry plugin starts each request from a timer, so the clock moves on a second at a time, for at most
+    // `seconds`, and after each second the request's answer gets up to 200 ms of real time to arrive
+    const tickUntil = async (done, seconds) => {
+      for (let second = 0; second < seconds && !done(); second++) {
+        jest.advanceTimersByTime(1000)
+        await until(done, 200)
+      }
+      return done()
     }
-    for (let second = 0; second < 10 && lines('warn').length === 0; second++) {
-      await tick()
-    }
+    expect(await tickUntil(() => lines('warn').length > 0, 10)).toBe(true)
     expect(lines('warn')).toEqual(['QUOTA_UNKNOWN error=500 retry_s=60'])
     const failedAt = Date.now()
 
-    while (Date.now() < failedAt + 59000) {
-      await tick()
-    }
+    jest.advanceTimersByTime(59000)
+    await settle(gh)
     expect(rateLimitCalls()).toBe(1)
     expect(room.ready).toBe(false)
     expect(room.error).toBeUndefined()
 
-    while (Date.now() < failedAt + 70000 && !room.ready) {
-      await tick()
-    }
-    expect(room.ready).toBe(true)
+    expect(await tickUntil(() => room.ready, 11)).toBe(true)
+    expect(Date.now()).toBeLessThanOrEqual(failedAt + 70000)
     expect(rateLimitCalls()).toBe(2)
   })
 
@@ -385,6 +394,7 @@ describe('slice 2: the quota guard', () => {
 
       const room = watch(guard.waitForRoom())
       expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+      expect(await parked(1)).toBe(true)
       await settle(gh)
       jest.advanceTimersByTime(65000)
       expect(await until(() => room.ready)).toBe(true)
@@ -407,6 +417,7 @@ describe('slice 2: the quota guard', () => {
 
       const room = watch(guard.waitForRoom())
       expect(await until(() => rateLimitCalls() === 1)).toBe(true)
+      expect(await parked(1)).toBe(true)
       await settle(gh)
       jest.advanceTimersByTime(60000)
       expect(await until(() => room.ready)).toBe(true)
