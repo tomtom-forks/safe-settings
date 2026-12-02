@@ -700,6 +700,13 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
    exit=0
    ```
 
+   ```text
+   # the warm tick, to compare with slice 1's 724 and 27: rc.10-pre.3, 17:00Z, each pod's second since it started (config files 304=19); RECONCILE_DONE errors=12 archived_skipped=48 at 17:01:24Z (4q8pc) and 17:01:23Z (qbwfv); no other run in the window
+   4q8pc: charged=723 writes=26 rate_limit=1 check_run=0 pauses=0   QUOTA_GUARD floor=5000 remaining=14900 reset=2026-12-02T17:00:04.000Z
+   qbwfv: charged=723 writes=26 rate_limit=1 check_run=0 pauses=0   QUOTA_GUARD floor=5000 remaining=14899 reset=2026-12-02T17:00:04.000Z
+   # GitHub charged 722 (charged less the free GET /rate_limit): 2 calls and 1 write fewer than slice 1's 724 and 27, as expected. The only QUOTA_ lines on dev from the 15:44Z rollout to 17:05Z are these ticks' QUOTA_GUARD lines; its errors are the 12 known per tick (7 protection PUT 404s, 5 ruleset 422s)
+   ```
+
 15. Merge the slice's PR once it is reviewed and [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) has merged. While the branch still holds slice 1's own commits, rebase it first with `git rebase --onto origin/main <the last slice 1 commit it holds>` (7de407b when this plan was written), since #29 lands on `main` as one squashed commit (needs the user and a reviewer) · verify: `gh pr view "$(git branch --show-current)" -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
 
 ## Deviations from Design
