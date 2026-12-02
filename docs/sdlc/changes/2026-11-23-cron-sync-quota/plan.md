@@ -680,6 +680,15 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 13. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.3$'`
 
+   ```text
+   $ kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.3$'
+   # deployment PR merged 2026-12-01 14:44Z, synced 2026-12-02 ~15:44Z; pods 4q8pc and qbwfv started 15:44:02Z and 15:44:15Z, no restarts
+   deployment "safe-settings-deployment" successfully rolled out
+   2/2 pods Ready, tag 2.1.18-tomtom-rc.10-pre.3, imageID sha256:9635424867cc…
+   ExternalSecret Ready=True
+   exit=0
+   ```
+
 14. Read one dev pod's next hourly tick with the team's Loki guide, and record `Dev tick after slice 2: charged=<n> writes=<n> rate_limit=<n> check_run=<n> pauses=<n>` and the tick's `QUOTA_GUARD` line in plan.md, covering [P-B-24](#p-b-24) and [P-B-28](#p-b-28) on real GitHub (needs the user's Loki access). Expected: one `GET /rate_limit` (two if the window resets during the tick), no commits listing or check-run POST, no `QUOTA_PAUSE` or `QUOTA_UNKNOWN` (`pauses=` counts both), and about 2 charged calls and 1 write fewer than slice 1's 724 and 27 · verify: `grep -oE 'Dev tick after slice 2: charged=[0-9]+ writes=[0-9]+ rate_limit=[0-9]+ check_run=[0-9]+ pauses=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30 && ($11 == 1 || $11 == 2) && $13 == 0 && $15 == 0)} END {exit !ok}' && grep -qE 'QUOTA_GUARD floor=5000 remaining=[0-9]+ reset=[0-9]{4}-[0-9]{2}-[0-9]{2}T' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
 
 15. Merge the slice's PR once it is reviewed and [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) has merged. While the branch still holds slice 1's own commits, rebase it first with `git rebase --onto origin/main <the last slice 1 commit it holds>` (7de407b when this plan was written), since #29 lands on `main` as one squashed commit (needs the user and a reviewer) · verify: `gh pr view "$(git branch --show-current)" -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
