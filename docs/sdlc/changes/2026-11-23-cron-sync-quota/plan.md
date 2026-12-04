@@ -14,6 +14,8 @@
 **Plugin version:** 0.7.11
 **Agent Sessions:** claude-code: 8c373795-83b8-40b9-ac04-0d0f08d44165
 **Agent Sessions:** claude-code: e47eb7bc-35d5-425d-8a02-8ea64a77c2a7
+**Agent Sessions:** claude-code: 085c6881-60b3-4fd2-b80b-07247d8ea79d
+**Agent Sessions:** claude-code: 26a3f9d3-f61b-4802-89d6-70edeb0a7b50
 
 ---
 
@@ -94,8 +96,8 @@ Follow the loop node: every org-wide run now passes the quota guard and then the
 + │       ├── archive.js             # repo from the run cache (slice 1); NOP row names PATCH /repos/{o}/{r} (slice 4)
 + │       └── labels.js              # slice 1: repo from the run cache
   └── test/unit/
-+     ├── helpers/github.js          # slice 1, NEW: Probot's ProbotOctokit on nock, throttle and retry off; a Settings run helper
-+     ├── helpers/robot.js           # slice 2, NEW: fake robot that loads index.js with the real Settings
++     ├── helpers/github.js          # slice 1, NEW: Probot's ProbotOctokit on nock, throttle and retry off; a Settings run helper; slice 2: default x-ratelimit-* headers on every fake GitHub answer
++     ├── helpers/robot.js           # slice 2, NEW: fake robot that loads index.js with the real Settings; its seam test sits next to it
 +     ├── lib/plugins/{branches,repository,teams}.test.js   # slice 1: plugin cases of the cuts
 +     ├── lib/settings-cuts.test.js  # slice 1, NEW: request counts and NOP rows of whole runs; slice 3 adds the suborg-read case
 +     ├── lib/quotaGuard.test.js     # slice 2, NEW: guard decisions and readings
@@ -135,23 +137,23 @@ An org-wide run, as a call-stack diff:
 + ├── run.guard.waitForRoom()                                      # slice 2, paced: the start check, before any config read
 + ├── run.branch.start()                                           # slice 3, follow mode: GET /repos/{o}/admin, then the git ref of its default branch
   ├── ConfigManager.loadGlobalSettingsYaml()                       configManager.js:53
-  └── Settings.syncAll(nop, context, repo, config, ref, run)       settings.js:22
+  └── Settings.syncAll(nop, context, repo, config, ref, run)       settings.js:23
 +     ├── new Settings(…) → RunCache.begin(github)                 # slice 1: a fresh cache for this run
-      ├── loadConfigs() → loadConfigMap('.github/suborgs')         settings.js:321, :652
+      ├── loadConfigs() → loadConfigMap('.github/suborgs')         settings.js:332, :672
 -     │   └── any read error → "no suborg files"
 +     │   └── 404 → no suborg files; any other error fails the config load   # slice 3
-      ├── updateOrg()                                              settings.js:326
-      ├── updateAll() → eachRepositoryRepos()                      settings.js:485, :602
+      ├── updateOrg()                                              settings.js:337
+      ├── updateAll() → eachRepositoryRepos()                      settings.js:499, :616
 +     │   ├── marks the run cache as walking the listing (slice 1); listed = the listing's length (slice 4)
       │   └── 4 workers, one repo at a time
 +     │       ├── run.guard.waitForRoom()                          # slice 2, paced runs
 +     │       ├── checkConfigBranch() → run.branch.check()         # slice 3: at most once a minute; moved: stop a dry run, or reloadConfig()
 +     │       │   └── reloadConfig() → run.reload(), loadConfigs()  # slice 3: settings.yml, suborg and repo files; org settings are not re-applied
-      │       ├── checkAndProcessRepo() → updateRepos()            settings.js:639, :345
+      │       ├── checkAndProcessRepo() → updateRepos()            settings.js:659, :356
 +     │       └── visited += 1 when the repo's step ends           # slice 4
-      └── handleResults()                                          settings.js:191
+      └── handleResults()                                          settings.js:193
 +         ├── RECONCILE_DONE … repos=<visited>/<listed>             # slice 4, full sync only
-+         ├── createCheckRun() on run.checkRunSha, or none         settings.js:135, slice 2
++         ├── createCheckRun() on run.checkRunSha, or none         settings.js:137, slice 2
 +         ├── superseded dry run → checks.update(cancelled), no PR comment, DRY_RUN_SUPERSEDED   # slice 3
 +         ├── NOP → one NOP_CHANGE line per row that names an endpoint, before the dedupe   # slice 4
 +         └── NOP without payload.check_run → no PR comment and no check-run update   # slice 1
@@ -207,13 +209,15 @@ node full-sync.js                                                  # the CronJob
 └── process.exit(complete ? 0 : 1)
 ```
 
-**Data the reader needs.** `run` is built by index.js and passed to `Settings.syncAll` and `Settings.syncSelectedRepos`: `guard` (a `QuotaGuard`, paced runs only), `branch` (a `Settings.BranchHead` in follow or stop mode, or none), `reload` (loads `settings.yml` again, as at the start) and `checkRunSha` (`null`: no check run; a sha: that commit; absent: the newest commit, as today). A stop-mode `BranchHead` follows `pull_request.head.ref` and starts from `payload.check_run.head_sha`. A quota reading is `{ remaining, reset }` per core window. `NopCommand` gains `method`. A run reports on its `Settings` instance: `listed`, `visited`, and whether the lookup, the config load and the listing succeeded.
+**Data the reader needs.** `run` is built by index.js and passed to `Settings.syncAll` and `Settings.syncSelectedRepos`: `guard` (a `QuotaGuard`, paced runs only), `branch` (a `Settings.BranchHead` in follow or stop mode, or none), `reload` (loads `settings.yml` again, as at the start) and `checkRunSha` (`null`: no check run; a sha: that commit; absent: the newest commit, as today). A stop-mode `BranchHead` follows `pull_request.head.ref` and starts from `payload.check_run.head_sha`. A quota reading is `{ remaining, reset }` per core window, keyed on its reset and holding the lowest `remaining` seen in it, as concurrent responses can arrive out of order. `new QuotaGuard(octokit, { floor, log })` adds its hooks to the run's client and logs through the run's logger, so a webhook run's `QUOTA_*` lines carry its delivery id. `waitForRoom()` resolves when a repo may start and never rejects. Callers that ask while a wait is in progress share it, so one pause logs one `QUOTA_PAUSE` and sends one `GET /rate_limit` per reset. `QUOTA_GUARD` is logged once per run, at its first decision; `QUOTA_UNKNOWN error=<status or message> retry_s=60` is a warn line, the other three are info. `env.SS_QUOTA_FLOOR` is a whole number of calls, 5000 when unset or invalid; 0 never pauses. A `Settings` built without a `run` behaves as today. `NopCommand` gains `method`. A run reports on its `Settings` instance: `listed`, `visited`, and whether the lookup, the config load and the listing succeeded.
 
 **Facts behind the seams.** The branch check reads `GET /repos/{o}/admin/git/ref/heads/{branch}`. Probed on the dev admin repo on 2026-11-24, it answers 304 to `If-None-Match` without moving `x-ratelimit-used`, 404 for a missing branch, and works for branch names with `/`. A hook added to a client after Probot builds it wraps outside throttling and retry, so the guard sees each logical request once, 304s included as errors. `request: { retries: 0 }` turns retries off for one request. The run cache lives in its own module because the plugins read it and lib/settings.js requires the plugins; it is keyed on the run's client, as collaborators.js:9 keys its membership cache.
 
-**Test seam.** `test/unit/helpers/github.js` builds Probot's `ProbotOctokit` with throttle and retry off; nock 14 intercepts its global `fetch`, and `octokit.hook.after` sees the rate-limit headers (probed on Node 24 only; CI runs Node 18 and 20). Timer tests use `jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })`, under which nock still intercepts. `test/unit/helpers/robot.js` loads index.js with the real `Settings`; its `robot.auth()` and event contexts hand out clients on nock, and it answers the `info()` call index.js makes at load.
+**Test seam.** `test/unit/helpers/github.js` builds Probot's `ProbotOctokit` with throttle and retry off; nock 14 intercepts its global `fetch`, and `octokit.hook.after` sees the rate-limit headers (probed on Node 24 only; CI runs Node 18 and 20). Timer tests use `jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })`, under which nock still intercepts. `test/unit/helpers/robot.js` loads index.js with the real `Settings`; its `robot.auth()` and event contexts hand out clients on nock, and it answers the `info()` call index.js makes at load. Each test loads index.js in a fresh module registry, because index.js keeps the deployment config and `Settings.fileCache` keeps config files across runs. The `CRON` test mocks `node-cron` and calls the scheduled callback; the `full-sync.js` test loads it with `jest.isolateModules`, `createProbot` returning the fake robot and `process.exit` stubbed.
 
 Look twice at the NOP returns at diffable.js:140 and repository.js:115: once they wait, every dry run's rows arrive complete, and rejections that went unhandled now reach each plugin's own catch.
+
+Look twice at the guard call in `eachRepositoryRepos` (slice 2). A rejection there, outside the per-repo `try`, ends its worker: `Promise.all` rejects, and the run reports while the other workers still run. Inside the `try`, a repo would start without room. So `waitForRoom()` never rejects.
 
 ### R3 — Behaviour
 
@@ -331,7 +335,7 @@ flowchart TD
 | Unit, plugin: a real client on nock, one repo | A plugin's requests and rows for one repo | [P-B-1](#p-b-1)–[P-B-3](#p-b-3), [P-B-5](#p-b-5), [P-B-6](#p-b-6), [P-B-15](#p-b-15) |
 | Unit, whole run: the real `Settings` on nock, `nock.disableNetConnect()` | Every request of a run, counted, and its NOP rows | [P-B-4](#p-b-4), [P-B-7](#p-b-7)–[P-B-14](#p-b-14), [P-B-39](#p-b-39) |
 | Unit, guard: nock and fake timers | Pauses, resumes, readings, log lines | [P-B-17](#p-b-17)–[P-B-24](#p-b-24) |
-| Unit, entry point: index.js on the fake robot, the real `Settings`, nock, fake timers | Which runs are paced, which branch they follow, where check runs go | [P-B-25](#p-b-25)–[P-B-30](#p-b-30), [P-B-32](#p-b-32)–[P-B-38](#p-b-38) |
+| Unit, entry point: index.js on the fake robot, the real `Settings`, nock, fake timers | Which runs are paced, the start check, which branch they follow, where check runs go | the start check of [P-B-17](#p-b-17) and [P-B-20](#p-b-20), [P-B-25](#p-b-25)–[P-B-30](#p-b-30), [P-B-32](#p-b-32)–[P-B-38](#p-b-38) |
 | Unit, process: `full-sync.js` with an injected exit | Completion, exit code, end line, `NOP_CHANGE` lines | [P-B-44](#p-b-44)–[P-B-46](#p-b-46) |
 | Static check: `helm template`, `docker build` | The CronJob as rendered; the image's contents | [P-B-41](#p-b-41)–[P-B-43](#p-b-43) |
 | Review against the acceptance criterion's list | Docs and comments | [P-B-16](#p-b-16), [P-B-31](#p-b-31), [P-B-40](#p-b-40), [P-B-47](#p-b-47)–[P-B-49](#p-b-49) |
@@ -346,7 +350,7 @@ flowchart TD
 | Slice | Name | Delivers | Seams | Behaviours | Status |
 |-------|------|----------|-------|------------|--------|
 | 1 | Stop writes that change nothing | Syncs stop writes that change nothing and read each repo once; one dev tick drops to at most 750 requests ([G1](change-design.md#g1), [G2](change-design.md#g2), [G3](change-design.md#g3), [G6-AC1](change-design.md#g6-ac1), [G6-AC3](change-design.md#g6-ac3)) | `lib/runCache.js`; the plugins diffable, branches, repository, teams, collaborators, archive and labels; settings.js archived collaborators mode, listing mark and NOP path without a check run; `test/unit/helpers/github.js`; a TOMTOM.md row | [P-B-1](#p-b-1)–[P-B-16](#p-b-16), [P-B-50](#p-b-50), [P-B-51](#p-b-51) | done |
-| 2 | Paced org-wide runs | Org-wide runs wait at the 5,000 floor, so webhooks keep their share, and their check runs go on the commit that started them, or nowhere ([G4](change-design.md#g4), [G5-AC5](change-design.md#g5-ac5)–[G5-AC7](change-design.md#g5-ac7)) | `lib/quotaGuard.js`; env.js; index.js guard, start check, check-run target and paced note; full-sync.js's paced call; settings.js guard per repo and check-run placement; `test/unit/helpers/robot.js`; TOMTOM.md knob and markers | [P-B-17](#p-b-17)–[P-B-31](#p-b-31) | unplanned |
+| 2 | Paced org-wide runs | Org-wide runs wait at the 5,000 floor, so webhooks keep their share, and their check runs go on the commit that started them, or nowhere ([G4](change-design.md#g4), [G5-AC5](change-design.md#g5-ac5)–[G5-AC7](change-design.md#g5-ac7)) | `lib/quotaGuard.js`; env.js; index.js guard, start check, check-run target and paced note; full-sync.js's paced call; settings.js guard per repo and check-run placement; `test/unit/helpers/robot.js` and the fake GitHub's rate-limit headers; TOMTOM.md knob and markers | [P-B-17](#p-b-17)–[P-B-31](#p-b-31) | done |
 | 3 | Long runs follow their branch | A long run that writes picks up config merges, a superseded PR dry run stops, and a failed suborg directory read stops the run ([G8](change-design.md#g8), [G9](change-design.md#g9), [G5-AC9](change-design.md#g5-ac9)) | `Settings.BranchHead`; index.js branch baseline and reload loader; settings.js branch check, reload or stop, loadConfigMap; TOMTOM.md markers | [P-B-32](#p-b-32)–[P-B-40](#p-b-40), [P-B-52](#p-b-52) | unplanned |
 | 4 | Nightly CronJob on dev | Dev runs one paced full sync a night as `safe-settings-full-sync`, which reports whether it reached every repo, and the docs say how to check, start and pause it ([G5-AC1](change-design.md#g5-ac1)–[G5-AC4](change-design.md#g5-ac4), [G5-AC8](change-design.md#g5-ac8), [G6-AC2](change-design.md#g6-ac2), [G7](change-design.md#g7)) | `full-sync.js` report and exit; Dockerfile; nopcommand.js; settings.js listed/visited, lookup, config and listing flags, complete flag, `repos=`, `NOP_CHANGE`, per-repo error rows; the archive and rename NOP rows; the dev chart's `cronjob.yaml` and values; OPERATIONS.md and README; TOMTOM.md markers and CRON note | [P-B-41](#p-b-41)–[P-B-49](#p-b-49), [P-B-53](#p-b-53) | unplanned |
 
@@ -562,6 +566,149 @@ Slice 1 is worth merging alone: every sync, webhook or scheduled, drops about ha
 
 18. Merge [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) once it is reviewed (needs the user and a reviewer) · verify: `gh pr view 29 -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
 
+## Slice 2: Paced org-wide runs
+
+**Delivers:** the runs that read the whole org (the in-process `CRON` tick, `full-sync.js`, a `settings.yml` push, an org-level `repository_ruleset` event and the dry run of a PR that changes `settings.yml`) start no config read and no repo while fewer than 5,000 calls are left in the hour, so webhooks keep their share, and a paced dry run's check run says it can take hours. A push run's check run goes on the pushed commit; scheduled and org-ruleset runs post none. One dev tick logs `QUOTA_GUARD` from a real reading and drops its two check-run calls.
+
+1. Add `test/unit/helpers/robot.js`, a fake robot that loads index.js with the real `Settings` and hands out clients on nock, with a passing seam test next to it (a `repository.edited` delivery reaches nock, and so does a request sent after `jest.advanceTimersByTime` under fake timers), and give `fakeGitHub()` default `x-ratelimit-*` headers. Then open the slice's PR against `cron-quota-design` while [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) is open, else against `main` after rebasing as in task 15, and see CI pass on Node 18 and 20, an early probe of fake timers with nock on CI's Node versions (leaves the machine) · verify: `test -f test/unit/helpers/robot.js && B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
+
+   ```text
+   $ test -f test/unit/helpers/robot.js && B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings
+   # HEAD 8a7e4b5 = head of tomtom-forks/safe-settings#30 (draft, base cron-quota-design); the seam test's 5 tests pass on both
+   test (18)	pass	25s	https://github.com/tomtom-forks/safe-settings/actions/runs/46627066562/job/142571492432
+   test (20)	pass	26s	https://github.com/tomtom-forks/safe-settings/actions/runs/46627066562/job/142571491794
+   exit=0
+   ```
+
+2. Add `test/unit/lib/quotaGuard.test.js` with failing tests of the guard on a client on nock and of the guard in a `Settings` run's repo loop, covering [P-B-17](#p-b-17)–[P-B-24](#p-b-24). [P-B-21](#p-b-21)'s client has retries on, so a guard that let its own `GET /rate_limit` retry would fail it · verify: `[ "$(npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[7-9]|2[0-4]):' --verbose 2>&1 | grep -oE '✕ P-B-(1[7-9]|2[0-4]):' | sort -u | grep -c .)" -eq 8 ]`
+
+   ```text
+   $ [ "$(npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[7-9]|2[0-4]):' --verbose 2>&1 | grep -oE '✕ P-B-(1[7-9]|2[0-4]):' | sort -u | grep -c .)" -eq 8 ]
+   # 17 tests, each failing on Cannot find module '../../../lib/quotaGuard'
+   failing-ids=8
+   exit=0
+   ```
+
+3. Add `test/unit/index-paced.test.js` with failing entry-point tests, covering the start check of [P-B-17](#p-b-17) and [P-B-20](#p-b-20), [P-B-25](#p-b-25) and [P-B-27](#p-b-27)–[P-B-29](#p-b-29). A paced test also sees the run's first repo request once `/rate_limit` answers 14,000 after the reset, so an entry point that never syncs cannot pass it. The tests of [P-B-26](#p-b-26) and [P-B-30](#p-b-30) pass already: nothing is paced today, and every run posts on the newest commit · verify: `[ "$(npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[05789]):' --verbose 2>&1 | grep -oE '✕ P-B-(17|2[05789]):' | sort -u | grep -c .)" -eq 6 ] && npx jest test/unit/index-paced.test.js -t 'P-B-(26|30):'`
+
+   ```text
+   $ [ "$(npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[05789]):' --verbose 2>&1 | grep -oE '✕ P-B-(17|2[05789]):' | sort -u | grep -c .)" -eq 6 ] && npx jest test/unit/index-paced.test.js -t 'P-B-(26|30):'
+   # 13 tests fail on behavior: no GET /rate_limit, config and repo requests before the reset, no paced note, check runs on the newest commit
+   failing-ids=6
+   Tests:       13 skipped, 4 passed, 17 total
+   exit=0
+   ```
+
+4. Add `SS_QUOTA_FLOOR` to `lib/env.js`, with env tests for the default and an override, and `lib/quotaGuard.js`: readings from response and error headers, the lowest `remaining` among open core windows, `waitForRoom()` with one wait for concurrent callers, its own `GET /rate_limit` with `request: { retries: 0 }`, and the `QUOTA_*` lines, covering [P-B-17](#p-b-17), [P-B-19](#p-b-19)–[P-B-24](#p-b-24) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[79]|2[0-4]):' && npx jest test/unit/lib/env.test.js`
+
+   ```text
+   $ npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-(1[79]|2[0-4]):' && npx jest test/unit/lib/env.test.js
+   Tests:       2 skipped, 15 passed, 17 total
+   Tests:       16 passed, 16 total
+   exit=0
+   # P-B-21 fails when the guard's GET /rate_limit may retry (checked by dropping `request: { retries: 0 }`)
+   ```
+
+5. Pass `run` into `Settings.syncAll` and `Settings.syncSelectedRepos`, and in `eachRepositoryRepos` have each worker ask `run.guard` before it takes its next repo, covering [P-B-18](#p-b-18) · verify: `npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'`
+
+   ```text
+   $ npx jest test/unit/lib/quotaGuard.test.js -t 'P-B-18:'
+   Tests:       15 skipped, 2 passed, 17 total
+   exit=0
+   ```
+
+6. In index.js, let `syncAllSettings` take a `run` and ask `run.guard` before `settings.yml` is read, and let `syncInstallation` take `{ paced }`. The `CRON` tick and full-sync.js call `syncInstallation(nop, { paced: true })`; it, the `settings.yml` push, the org-level `repository_ruleset` event and the `settings.yml` PR dry run hand `syncAllSettings` a run whose `QuotaGuard` is built on the run's client just before the call, covering [P-B-17](#p-b-17), [P-B-20](#p-b-20), [P-B-25](#p-b-25), [P-B-26](#p-b-26) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[056]):'`
+
+   ```text
+   $ npx jest test/unit/index-paced.test.js -t 'P-B-(17|2[056]):'
+   Tests:       7 skipped, 10 passed, 17 total
+   exit=0
+   ```
+
+7. In the `settings.yml` branch of the `check_run.created` handler, update the check run before the run starts, saying that the run is paced to keep quota for webhooks and can take several hours, covering [P-B-27](#p-b-27) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-27:'`
+
+   ```text
+   $ npx jest test/unit/index-paced.test.js -t 'P-B-27:'
+   Tests:       16 skipped, 1 passed, 17 total
+   exit=0
+   ```
+
+8. Set `run.checkRunSha` in index.js (`null` for `syncInstallation` and the org-level ruleset event, `payload.after` for both push runs), and have `Settings.handleResults` post the check run on that commit without listing commits, or post none for `null`, covering [P-B-28](#p-b-28)–[P-B-30](#p-b-30) · verify: `npx jest test/unit/index-paced.test.js -t 'P-B-(2[89]|30):'`
+
+   ```text
+   $ npx jest test/unit/index-paced.test.js -t 'P-B-(2[89]|30):'
+   Tests:       11 skipped, 6 passed, 17 total
+   exit=0
+   ```
+
+9. Add the pacing and the check-run placement to TOMTOM.md's patch set, `SS_QUOTA_FLOOR` to its knobs and the four `QUOTA_*` lines to its markers, covering [P-B-31](#p-b-31) · verify: `grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]`
+
+   ```text
+   $ grep -q 'quotaGuard' TOMTOM.md && grep -q 'SS_QUOTA_FLOOR' TOMTOM.md && [ "$(grep -oE 'QUOTA_(GUARD|PAUSE|RESUME|UNKNOWN)' TOMTOM.md | sort -u | grep -c .)" -eq 4 ]
+   # §3 patch-set row and runtime delta, §4 SS_QUOTA_FLOOR, §5 the four QUOTA_* markers
+   exit=0
+   ```
+
+10. Run the slice's local checks · verify: `npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js`
+
+   ```text
+   $ npm run test:unit && npx standard lib/quotaGuard.js test/unit/helpers/github.js test/unit/helpers/robot.js test/unit/helpers/robot.test.js test/unit/lib/quotaGuard.test.js test/unit/index-paced.test.js
+   # re-run after the end-review fixes (deviation rows 14 and 15)
+   Test Suites: 1 skipped, 24 passed, 24 of 25 total
+   Tests:       11 skipped, 257 passed, 268 total
+   exit=0   # standard clean; quotaGuard, index-paced and the helper tests also passed 5 runs in a row
+   ```
+
+11. Push the slice to its PR and see CI pass on Node 18 and 20 (leaves the machine) · verify: `B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings`
+
+   ```text
+   $ B=$(git branch --show-current) && [ "$(gh pr view "$B" -R tomtom-forks/safe-settings --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)" ] && gh pr checks "$B" -R tomtom-forks/safe-settings
+   # HEAD 9a23251 = head of tomtom-forks/safe-settings#30 (draft, base cron-quota-design), after the end-review fixes
+   test (18)	pass	23s	https://github.com/tomtom-forks/safe-settings/actions/runs/46633536385/job/142594001484
+   test (20)	pass	21s	https://github.com/tomtom-forks/safe-settings/actions/runs/46633536385/job/142594001809
+   exit=0
+   ```
+
+12. Tag the PR head `2.1.18-tomtom-rc.10-pre.3`, a dev pre-release as `rc.10-pre.2` was, then build and lock its image with the deployment repo's OPERATIONS.md §3 and record the digest in plan.md (needs the user: signed tag, registry login) · verify: `git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.3 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.3.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
+
+   ```text
+   $ git fetch -q origin --tags && git diff --quiet 2.1.18-tomtom-rc.10-pre.3 HEAD -- index.js lib && grep -qE 'rc\.10-pre\.3.*sha256:[0-9a-f]{12}' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md
+   # SSH-signed tag on 9a23251 = PR #30 head, CI green (GitHub: verified, valid); image built 2026-12-01 from a clean checkout of the tag with TOMTOM.md §6's build-image.sh (OPERATIONS.md §3 block)
+   2.1.18-tomtom-rc.10-pre.3 sha256:9635424867cc499bb8bad44e3830b8e61e30f2df7d4b8e7e494ef87f03ab4e3c locked: write=False delete=False read=True
+   exit=0
+   ```
+
+13. Roll dev to that image: a deployment-repo PR with `image.tag` and the §4 row, merged, then Argo CD Refresh, an APP DIFF of only the image, and Sync (needs the user: merge, Argo CD, and the dev kubeconfig and namespace from the guide's verify block as `KUBECONFIG` and `NS`) · verify: `kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.3$'`
+
+   ```text
+   $ kubectl -n "$NS" rollout status deploy/safe-settings-deployment --timeout=5m && kubectl -n "$NS" get deploy/safe-settings-deployment -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -q ':2.1.18-tomtom-rc.10-pre.3$'
+   # deployment PR merged 2026-12-01 14:44Z, synced 2026-12-02 ~15:44Z; pods 4q8pc and qbwfv started 15:44:02Z and 15:44:15Z, no restarts
+   deployment "safe-settings-deployment" successfully rolled out
+   2/2 pods Ready, tag 2.1.18-tomtom-rc.10-pre.3, imageID sha256:9635424867cc…
+   ExternalSecret Ready=True
+   exit=0
+   ```
+
+14. Read one dev pod's next hourly tick with the team's Loki guide, and record `Dev tick after slice 2: charged=<n> writes=<n> rate_limit=<n> check_run=<n> pauses=<n>` and the tick's `QUOTA_GUARD` line in plan.md, covering [P-B-24](#p-b-24) and [P-B-28](#p-b-28) on real GitHub (needs the user's Loki access). Expected: one `GET /rate_limit` (two if the window resets during the tick), no commits listing or check-run POST, no `QUOTA_PAUSE` or `QUOTA_UNKNOWN` (`pauses=` counts both), and about 2 charged calls and 1 write fewer than slice 1's 724 and 27 · verify: `grep -oE 'Dev tick after slice 2: charged=[0-9]+ writes=[0-9]+ rate_limit=[0-9]+ check_run=[0-9]+ pauses=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30 && ($11 == 1 || $11 == 2) && $13 == 0 && $15 == 0)} END {exit !ok}' && grep -qE 'QUOTA_GUARD floor=5000 remaining=[0-9]+ reset=[0-9]{4}-[0-9]{2}-[0-9]{2}T' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md`
+
+   ```text
+   $ grep -oE 'Dev tick after slice 2: charged=[0-9]+ writes=[0-9]+ rate_limit=[0-9]+ check_run=[0-9]+ pauses=[0-9]+' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md | head -1 | awk -F'[= ]' '{ok = ($7 <= 750 && $9 <= 30 && ($11 == 1 || $11 == 2) && $13 == 0 && $15 == 0)} END {exit !ok}' && grep -qE 'QUOTA_GUARD floor=5000 remaining=[0-9]+ reset=[0-9]{4}-[0-9]{2}-[0-9]{2}T' docs/sdlc/changes/2026-11-23-cron-sync-quota/plan.md
+   # rc.10-pre.3, pod 4q8pc, 16:00Z tick: the next after the rollout, and the pod's first since it started at 15:44:02Z, so cold (config files 200=19); RECONCILE_DONE errors=12 archived_skipped=48 at 16:01:27Z; no other run in the window; 744 request lines
+   Dev tick after slice 2: charged=742 writes=26 rate_limit=1 check_run=0 pauses=0
+   2026-12-02T16:00:01Z QUOTA_GUARD floor=5000 remaining=14870 reset=2026-12-02T16:00:03.000Z
+   # the start check's reading came from GET /rate_limit, the run's first request. charged counts every line but the 304s and the 2 App-JWT lines, as for slice 1, so it includes the free GET /rate_limit: GitHub charged 741, 2 fewer than slice 1's cold tick (743), with no commits listing and no check-run POST; writes 26 = slice 1's 27 less the check-run POST
+   exit=0
+   ```
+
+   ```text
+   # the warm tick, to compare with slice 1's 724 and 27: rc.10-pre.3, 17:00Z, each pod's second since it started (config files 304=19); RECONCILE_DONE errors=12 archived_skipped=48 at 17:01:24Z (4q8pc) and 17:01:23Z (qbwfv); no other run in the window
+   4q8pc: charged=723 writes=26 rate_limit=1 check_run=0 pauses=0   QUOTA_GUARD floor=5000 remaining=14900 reset=2026-12-02T17:00:04.000Z
+   qbwfv: charged=723 writes=26 rate_limit=1 check_run=0 pauses=0   QUOTA_GUARD floor=5000 remaining=14899 reset=2026-12-02T17:00:04.000Z
+   # GitHub charged 722 (charged less the free GET /rate_limit): 2 calls and 1 write fewer than slice 1's 724 and 27, as expected. The only QUOTA_ lines on dev from the 15:44Z rollout to 17:05Z are these ticks' QUOTA_GUARD lines; its errors are the 12 known per tick (7 protection PUT 404s, 5 ruleset 422s)
+   ```
+
+15. Merge the slice's PR once it is reviewed and [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) has merged. While the branch still holds slice 1's own commits, rebase it first with `git rebase --onto origin/main <the last slice 1 commit it holds>` (7de407b when this plan was written), since #29 lands on `main` as one squashed commit (needs the user and a reviewer) · verify: `gh pr view "$(git branch --show-current)" -R tomtom-forks/safe-settings --json state --jq .state | grep -qx MERGED`
+
 ## Deviations from Design
 
 Plans do not introduce new architectural decisions. If the plan must differ from the design artifact (`solution-design.md` or `change-design.md`), record it here. A new architectural decision goes back to the design phase: edit the design artifact and review it again.
@@ -579,7 +726,13 @@ Required even if empty: write "None." A `change` row needs an updated design art
 
 | Slice | Assumed | Found | Plan change | Date |
 |-------|---------|-------|-------------|------|
-|       |         |       |             |      |
+| 2 | Slice 2 is proven by unit tests; the design checks the guard on dev only in slice 4's CronJob run ([G6-AC2](change-design.md#g6-ac2)) | Slice 1's unit tests passed on GitHub answers the tests assumed, and only the first dev tick showed 12 protection PUTs that changed nothing ([deviation row 10](#implementation-deviations)). The guard reads headers that the tests fake | Tasks 12–14 roll dev to `rc.10-pre.3` and read one hourly tick: a `QUOTA_GUARD` line from a real reading, one `GET /rate_limit`, no check-run calls | 2026-12-01 |
+| 2 | One PR for the change, [tomtom-forks/safe-settings#29](https://github.com/tomtom-forks/safe-settings/pull/29) | #29 holds slice 1 and is approved, in review | Slice 2 gets its own PR, against `cron-quota-design` while #29 is open and rebased onto `main` after #29's squash merge (tasks 1, 15); its dev pre-release is `rc.10-pre.3` | 2026-12-01 |
+| 2 | Entry-point tests load index.js | [P-B-25](#p-b-25) names a `CRON` tick and a `full-sync.js` run: index.js schedules `CRON` through `node-cron` when it loads, and full-sync.js starts its run when it is required and calls `process.exit` | R2's test seam: the `CRON` test mocks `node-cron`, and the `full-sync.js` test loads it with `jest.isolateModules`, `createProbot` returning the fake robot and `process.exit` stubbed. Slice 4's `full-sync.test.js` keeps the completion cases and keeps this test passing | 2026-12-01 |
+| 2 | `test/unit/helpers/github.js` is slice 1's | The entry-point and repo-loop tests need rate-limit headers on every answer | `fakeGitHub()` gains default `x-ratelimit-*` headers (task 1); R2's file tree says so | 2026-12-01 |
+| 2 | Each behavior's test fails before its code exists | [P-B-26](#p-b-26) and [P-B-30](#p-b-30) describe what happens today: nothing is paced, and every run posts on the newest commit | Task 3 checks that their tests pass; they guard the unpaced paths | 2026-12-01 |
+| 2 | R2 draws the guard's decision only | Four workers ask the guard at once, and a rejection in a worker ends the run early | R2's data paragraph and a look-twice note: one shared wait, `waitForRoom()` never rejects, the `QUOTA_UNKNOWN` fields and log levels, the `SS_QUOTA_FLOOR` values | 2026-12-01 |
+| 2 | R2's org-wide call stack cites lib/settings.js lines | Slice 1 moved them (`syncAll` :23, `createCheckRun` :137, `handleResults` :193, `eachRepositoryRepos` :616 and others) | R2's org-wide call stack points at the current lines | 2026-12-01 |
 
 ## Implementation deviations
 
@@ -597,3 +750,9 @@ Required even if empty: write "None." A `change` row needs an updated design art
 | 8 | 1 | 6 | change | `lib/plugins/archive.js` also writes the answer of its archive or unarchive PATCH into the run cache's repo entry; R2 has archive.js only read the entry. Added so a later plugin of the same run does not work from the state before the PATCH. Kept, with a test, at the end-review (b426632); the test's PATCH answer differs from the GET in `description`, because the repository plugin ignores `archived`. | approved | 2026-11-24 |
 | 9 | 1 | 8 | gap | A PR dry run's check-run summary renders only rows that carry a diff. The Repository plugin's Dependabot alert and security-update rows carry a text message (lib/nopcommand.js:9-10 gives them null additions, modifications and deletions), and lib/settings.js:249 skips such rows; rows are also deduplicated per type, repo and plugin first (:207-211). So a repo whose only difference is its alert state is listed as considered, with no change, although [G1-AC8](change-design.md#g1-ac8) says "A repo with a real difference shows exactly that change". The same holds on origin/main (settings.js:240), so slice 1 did not introduce it. The summary test uses a `description` difference instead (b426632). Fixed at the gate in 24e412d: in the check-run summary and the PR comment, a text row that names an endpoint now counts as a change (`isTextMessage` and `isChange` in lib/settings.js), so an alert-only repo shows a change in its Repository column and a `✋ Enabling Dependabot alerts` comment row. This covers the text rows with an endpoint of every plugin (teams, autolinks, labels, collaborators, branches, repository, rulesets, custom properties), not only the alert rows; text rows without one (Force_create skipped, validator passes) stay out. Still not shown: the environments plugin's rows, whose endpoint is undefined because `nopifyRequest` in lib/plugins/environments.js passes a URL string to `NopCommand` (as on main), so slice 4's `NOP_CHANGE` lines would miss them too unless that slice fixes it; and in the PR comment, the per-repo dedupe still hides a repo's alert row behind an earlier Repository diff row. The fix was not end-reviewed (review cap reached). | approved | 2026-11-24 |
 | 10 | 1 | 4, 13–15 | gap | Task 4 flattened only the four `{enabled}` flags. The first dev tick on `rc.10-pre.1` (2026-11-30 17:00Z, cold, both pods: 753 charged, 37 writes) still sent 12 protection PUTs that changed nothing, on the 12 repos whose suborg or repo file lists a bypass app. GitHub returns the apps, teams and users of `restrictions`, `bypass_pull_request_allowances` and `dismissal_restrictions` as objects, which mergeDeep matched by their display `name` ("Azure Pipelines") against the configured slug; and it keeps a configured `block_creations: true` as false when there are no push restrictions. Fixed in b836930: the lists are compared by slug and login, and `block_creations` without push restrictions is left out of the comparison (the PUT still sends it); [P-B-1](#p-b-1) and [P-B-2](#p-b-2) gained two tests each. Replayed on that tick's 19 PUTs with the live protection, 9 remain: the 7 to branches GitHub cannot protect, and 2 to configs that list an app GitHub does not keep. On prod, 753 of the 3,707 branches compared in the 6 days to 11-30 differed in an allow-list. Tasks 13 and 14 now name `rc.10-pre.2`. | approved | 2026-11-30 |
+| 11 | 2 | 1, 2, 10 | change | Test surface R2 does not draw. `test/unit/helpers/github.js` also exports `quota()`, `rateLimitAnswer()`, `nowSeconds()`, `until()` and `settle()` (they wait by real time, [row 16](#implementation-deviations)); `fakeGitHub()` gains `rateLimit()` and answers `GET /rate_limit` with the window of its default headers unless a test routes it (added in task 10: once the `CRON` tick and `full-sync.js` were paced, task 1's seam tests got the fake's 418 there, the guard failed closed and Jest did not exit); `newSettings()` takes `run` and `log`. `test/unit/helpers/robot.js` also loads `full-sync.js` (`runFullSync()`) and holds the fixtures both test files share (`adminRepo()`, `managedRepos()`, `pullRequest()`, `deliveries`, `repoRequests()`); its seam test has 5 tests, also `info()`, a `CRON` tick and a `full-sync.js` run. Test code only. | approved | 2026-12-01 |
+| 12 | 2 | 4 | change | Log-line details R2 leaves open. A pause that spans more than one reset (after the reset `GET /rate_limit` is still below the floor) logs one `QUOTA_PAUSE` per reset it waits for, each with its own `resume_at`, and one `QUOTA_RESUME` whose `waited_s` counts from the first; R2's "one pause logs one `QUOTA_PAUSE`" is about callers that share a wait. `QUOTA_UNKNOWN error=` carries the HTTP status, or the message in JSON quotes when there is none (`error="socket hang up"`), so the line stays key=value. With `SS_QUOTA_FLOOR=0` the guard returns at once and logs nothing, also no `QUOTA_GUARD`. TOMTOM.md §5 says all three. | approved | 2026-12-01 |
+| 13 | 2 | 6, 8 | gap | `handler.js` (the AWS Lambda scheduler, which TomTom does not deploy) also calls `syncInstallation()`, a whole-org run the plan does not name. It stays unpaced: the plan has only the `CRON` tick and `full-sync.js` ask for `{ paced: true }`, and a Lambda run ends after at most 15 minutes, so it could not wait for a reset. With task 8's `checkRunSha: null` for `syncInstallation` it now posts no check run, like every scheduled run. Raised by the end-review. | approved | 2026-12-01 |
+| 14 | 2 | 5 | change | Task 5 says each worker asks `run.guard` "before it takes its next repo". Built after the end-review: the worker takes its repo, then asks the guard before it starts it. Asked first, a worker could get room and, before its next microtask, another worker could see a repo left, ask with a reading just lowered by an answer, and pause, while the first worker took that last repo; the run's end then waited for the reset, with a needless `QUOTA_PAUSE`. Taken first, a worker with nothing left never waits. No repo starts below the floor either way; the P-B-18 tests pass unchanged, and no test can force that interleaving. | approved | 2026-12-01 |
+| 15 | 2 | 4, 7 | change | Three guards the plan does not draw, added after the end-review, each with a test written first. (a) After a pause the guard decides on the lower of `GET /rate_limit`'s answer and the other open windows, also when the pod's clock says the answer's window has reset: with a clock ahead of GitHub's and a second, higher window, the run would otherwise resume below the floor (a [P-B-19](#p-b-19) test). (b) A reading whose reset is more than two hours ahead is dropped, and a `GET /rate_limit` answer with one is no reading (`QUOTA_UNKNOWN`), since a wait for it would overflow `setTimeout` and spin (two [P-B-23](#p-b-23) tests). (c) When the paced note cannot be written, index.js logs a warning and the dry run still runs and completes its check run (a [P-B-27](#p-b-27) test). | approved | 2026-12-01 |
+| 16 | 2 | 1–3, 11 | gap | CI failed on f520abe and cdcb936, two commits that change only plan.md, with a different set of tests each time: a [P-B-25](#p-b-25) test (`full-sync.js`), then two [P-B-24](#p-b-24) tests and a [P-B-25](#p-b-25) test (org-level ruleset event). Each moved the fake clock before the guard had started the timer it waits on, so the run never resumed. Cause: `until()` and `settle()` counted event-loop turns, but nock answers through Node's own `timers` module, which fake timers leave real, so each answer takes a millisecond or more of real time, and a fast runner spends 1,000 turns in less. Fixed in test code only. `until()` and `settle()` now wait by real time: at most 4 s, and until 100 ms pass without a new request. Each test that moves the clock first waits for the guard's `QUOTA_PAUSE` or `QUOTA_UNKNOWN` line, which the guard logs in the turn in which it starts its timer. The [P-B-21](#p-b-21) test moves the clock to 59 s in one step. Two helper tests, written first, failed on the old helpers. | approved | 2026-12-02 |

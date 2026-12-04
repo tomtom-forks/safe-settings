@@ -37,6 +37,37 @@ describe('env', () => {
       const TRANSPARENCY_TEAM = envTest.TRANSPARENCY_TEAM
       expect(TRANSPARENCY_TEAM).toEqual('all-employees')
     })
+
+    it('loads default SS_QUOTA_FLOOR if not passed', () => {
+      expect(envTest.SS_QUOTA_FLOOR).toEqual(5000)
+    })
+  })
+
+  describe('SS_QUOTA_FLOOR', () => {
+    afterEach(() => {
+      delete process.env.SS_QUOTA_FLOOR
+    })
+
+    const floorFor = value => {
+      process.env.SS_QUOTA_FLOOR = value
+      let floor
+      jest.isolateModules(() => {
+        floor = require('../../../lib/env').SS_QUOTA_FLOOR
+      })
+      return floor
+    }
+
+    it('takes a whole number of calls', () => {
+      expect(floorFor('14500')).toEqual(14500)
+    })
+
+    it('takes 0, which never pauses', () => {
+      expect(floorFor('0')).toEqual(0)
+    })
+
+    it.each(['', 'none', '-1', '2.5', '1e4'])('falls back to 5000 for %j', value => {
+      expect(floorFor(value)).toEqual(5000)
+    })
   })
 
   describe('load override values', () => {
